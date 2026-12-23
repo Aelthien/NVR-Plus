@@ -6,7 +6,9 @@ NiDX9Renderer* __fastcall InitializeRendererHook(NiDX9Renderer* This, UInt32 edx
 	TheRenderManager = (RenderManager*)(*InitializeRenderer)(This);
 	TheRenderManager->Initialize();
 	InitializeManagers();
+#ifndef NEWVEGAS
 	InitializeManagersWithInterface(TheSettingManager->Interface);
+#endif
 	TheShaderManager->CreateEffects();
 	return TheRenderManager;
 

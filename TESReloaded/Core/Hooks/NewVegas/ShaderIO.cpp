@@ -3,46 +3,44 @@
 NiD3DVertexShader* (__thiscall* CreateVertexShader)(BSShader*, char*, char*, char*, char*) = (NiD3DVertexShader* (__thiscall*)(BSShader*, char*, char*, char*, char*))Hooks::CreateVertexShader;
 NiD3DVertexShader* __fastcall CreateVertexShaderHook(BSShader* This, UInt32 edx, char* FileName, char* Arg2, char* ShaderType, char* ShaderName) {
 
-	NiD3DVertexShaderEx* VertexShader = (NiD3DVertexShaderEx*)(*CreateVertexShader)(This, FileName, Arg2, ShaderType, ShaderName);
+	NiD3DVertexShader* Shader = (*CreateVertexShader)(This, FileName, Arg2, ShaderType, ShaderName);
+	if (!Shader || !ShaderName || !TheShaderManager) return Shader;
 
-	VertexShader->ShaderProg = NULL;
-	VertexShader->ShaderProgE = NULL;
-	VertexShader->ShaderProgI = NULL;
-	VertexShader->ShaderHandleBackup = VertexShader->ShaderHandle;
-	strcpy(VertexShader->ShaderName, ShaderName);
-	if (!memcmp(VertexShader->ShaderName, "ISNOISESCROLLANDBLEND", 21)) {
-		strcpy(VertexShader->ShaderName, "WATERHEIGHTMAP0.vso");
-		TheShaderManager->WaterVertexShaders[0] = VertexShader;
+	const char* Name = ShaderName;
+	if (!strncmp(ShaderName, "ISNOISESCROLLANDBLEND", 21)) {
+		Name = "WATERHEIGHTMAP0.vso";
+		TheShaderManager->WaterVertexShaders[0] = Shader;
 	}
-	else if (!memcmp(VertexShader->ShaderName, "ISNOISENORMALMAP", 16)) {
-		strcpy(VertexShader->ShaderName, "WATERHEIGHTMAP1.vso");
-		TheShaderManager->WaterVertexShaders[1] = VertexShader;
+	else if (!strncmp(ShaderName, "ISNOISENORMALMAP", 16)) {
+		Name = "WATERHEIGHTMAP1.vso";
+		TheShaderManager->WaterVertexShaders[1] = Shader;
 	}
-	TheShaderManager->LoadShader(VertexShader);
-	return (NiD3DVertexShader*)VertexShader;
+	NiD3DVertexShaderEx* State = NiD3DVertexShaderEx::Register(Shader, Name);
+	if (State && !State->ShaderProg && !State->ShaderProgE && !State->ShaderProgI)
+		TheShaderManager->LoadShader(Shader);
+	return Shader;
 
 }
 
 NiD3DPixelShader* (__thiscall* CreatePixelShader)(BSShader*, char*, char*, char*, char*) = (NiD3DPixelShader* (__thiscall*)(BSShader*, char*, char*, char*, char*))Hooks::CreatePixelShader;
 NiD3DPixelShader* __fastcall CreatePixelShaderHook(BSShader* This, UInt32 edx, char* FileName, char* Arg2, char* ShaderType, char* ShaderName) {
 
-	NiD3DPixelShaderEx* PixelShader = (NiD3DPixelShaderEx*)(*CreatePixelShader)(This, FileName, Arg2, ShaderType, ShaderName);
+	NiD3DPixelShader* Shader = (*CreatePixelShader)(This, FileName, Arg2, ShaderType, ShaderName);
+	if (!Shader || !ShaderName || !TheShaderManager) return Shader;
 
-	PixelShader->ShaderProg = NULL;
-	PixelShader->ShaderProgE = NULL;
-	PixelShader->ShaderProgI = NULL;
-	PixelShader->ShaderHandleBackup = PixelShader->ShaderHandle;
-	strcpy(PixelShader->ShaderName, ShaderName);
-	if (!memcmp(PixelShader->ShaderName, "ISNOISESCROLLANDBLEND", 21)) {
-		strcpy(PixelShader->ShaderName, "WATERHEIGHTMAP0.pso");
-		TheShaderManager->WaterPixelShaders[0] = PixelShader;
+	const char* Name = ShaderName;
+	if (!strncmp(ShaderName, "ISNOISESCROLLANDBLEND", 21)) {
+		Name = "WATERHEIGHTMAP0.pso";
+		TheShaderManager->WaterPixelShaders[0] = Shader;
 	}
-	else if (!memcmp(PixelShader->ShaderName, "ISNOISENORMALMAP", 16)) {
-		strcpy(PixelShader->ShaderName, "WATERHEIGHTMAP1.pso");
-		TheShaderManager->WaterPixelShaders[1] = PixelShader;
+	else if (!strncmp(ShaderName, "ISNOISENORMALMAP", 16)) {
+		Name = "WATERHEIGHTMAP1.pso";
+		TheShaderManager->WaterPixelShaders[1] = Shader;
 	}
-	TheShaderManager->LoadShader(PixelShader);
-	return (NiD3DPixelShader*)PixelShader;
+	NiD3DPixelShaderEx* State = NiD3DPixelShaderEx::Register(Shader, Name);
+	if (State && !State->ShaderProg && !State->ShaderProgE && !State->ShaderProgI)
+		TheShaderManager->LoadShader(Shader);
+	return Shader;
 
 }
 

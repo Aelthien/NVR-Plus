@@ -97,6 +97,10 @@ void ShaderProgram::SetConstantTableValue(LPCSTR Name, UInt32 Index) {
 		FloatShaderValues[Index].Value = &TheRenderManager->CameraForward;
 	else if (!strcmp(Name, "TESR_DepthConstants"))
 		FloatShaderValues[Index].Value = &TheRenderManager->DepthConstants;
+	else if (!strcmp(Name, "TESR_FocusOffset"))
+		FloatShaderValues[Index].Value = &TheRenderManager->FocusOffset;
+	else if (!strcmp(Name, "TESR_ProjectionData"))
+		FloatShaderValues[Index].Value = &TheRenderManager->ProjectionData;
 	else if (!strcmp(Name, "TESR_CameraData"))
 		FloatShaderValues[Index].Value = &TheRenderManager->CameraData;
 	else if (!strcmp(Name, "TESR_CameraPosition"))
@@ -604,7 +608,7 @@ void EffectRecord::CreateCT(ID3DXBuffer* ShaderSource, ID3DXConstantTable* Const
 	for (UINT c = 0; c < ConstantTableDesc.Parameters; c++) {
 		Handle = Effect->GetParameter(NULL, c);
 		Effect->GetParameterDesc(Handle, &ConstantDesc);
-		if ((ConstantDesc.Class == D3DXPC_VECTOR || ConstantDesc.Class == D3DXPC_MATRIX_ROWS) && !memcmp(ConstantDesc.Name, "TESR_", 5)) FloatShaderValuesCount += 1;
+		if ((ConstantDesc.Class == D3DXPC_VECTOR || ConstantDesc.Class == D3DXPC_MATRIX_ROWS || ConstantDesc.Class == D3DXPC_MATRIX_COLUMNS) && !memcmp(ConstantDesc.Name, "TESR_", 5)) FloatShaderValuesCount += 1;
 		if (ConstantDesc.Class == D3DXPC_OBJECT && ConstantDesc.Type >= D3DXPT_SAMPLER && ConstantDesc.Type <= D3DXPT_SAMPLERCUBE && !memcmp(ConstantDesc.Name, "TESR_", 5)) TextureShaderValuesCount += 1;
 	}
 	if (FloatShaderValuesCount) FloatShaderValues = (ShaderValue*)calloc(FloatShaderValuesCount, sizeof(ShaderValue));
@@ -615,6 +619,7 @@ void EffectRecord::CreateCT(ID3DXBuffer* ShaderSource, ID3DXConstantTable* Const
 		if (!memcmp(ConstantDesc.Name, "TESR_", 5)) {
 			switch (ConstantDesc.Class) {
 				case D3DXPC_VECTOR:
+				case D3DXPC_MATRIX_COLUMNS:
 				case D3DXPC_MATRIX_ROWS:
 					SetConstantTableValue(ConstantDesc.Name, FloatIndex);
 					FloatShaderValues[FloatIndex].RegisterIndex = (UInt32)Handle;
@@ -846,7 +851,11 @@ void ShaderManager::UpdateConstants() {
 	float SunsetStart = WorldSky->GetSunsetBegin();
 	float SunsetEnd = WorldSky->GetSunsetEnd();
 
+	#ifdef NEWVEGAS
+	TheRenderManager->SetupSceneCamera();
+#else
 	TheRenderManager->UpdateSceneCameraData();
+#endif
 
 	ShaderConst.GameTime.x = TimeGlobals::GetGameTime(); //time in milliseconds
 	ShaderConst.GameTime.y = GameHour; //time in hours
@@ -1612,6 +1621,22 @@ void ShaderManager::UpdateConstants() {
 
 }
 
+static NiD3DVertexShaderEx* FindState(NiD3DVertexShader* InShader) {
+#ifdef NEWVEGAS
+	return NiD3DVertexShaderEx::Find(InShader);
+#else
+	return static_cast<NiD3DVertexShaderEx*>(InShader);
+#endif
+}
+
+static NiD3DPixelShaderEx* FindState(NiD3DPixelShader* InShader) {
+#ifdef NEWVEGAS
+	return NiD3DPixelShaderEx::Find(InShader);
+#else
+	return static_cast<NiD3DPixelShaderEx*>(InShader);
+#endif
+}
+
 void ShaderManager::CreateShader(const char* Name) {
 	
 	NiD3DVertexShader** Vertex = NULL;
@@ -1622,15 +1647,15 @@ void ShaderManager::CreateShader(const char* Name) {
 
 	if (!strcmp(Name, "Terrain")) {
 		Upperbound = GetShader(Name, &Vertex, NULL, 0);
-		for (int i = 0; i < Upperbound; i++) if (Vertex[i] && strstr(TerrainShaders, ((NiD3DVertexShaderEx*)Vertex[i])->ShaderName)) LoadShader(Vertex[i]);
+		for (int i = 0; i < Upperbound; i++) if (FindState(Vertex[i]) && strstr(TerrainShaders, FindState(Vertex[i])->ShaderName)) LoadShader(Vertex[i]);
 		Upperbound = GetShader(Name, &Pixel, NULL, 0);
-		for (int i = 0; i < Upperbound; i++) if (Pixel[i] && strstr(TerrainShaders, ((NiD3DPixelShaderEx*)Pixel[i])->ShaderName)) LoadShader(Pixel[i]);
+		for (int i = 0; i < Upperbound; i++) if (FindState(Pixel[i]) && strstr(TerrainShaders, FindState(Pixel[i])->ShaderName)) LoadShader(Pixel[i]);
 	}
 	else if (!strcmp(Name, "ExtraShaders")) {
 		Upperbound = GetShader(Name, &Vertex, NULL, 0);
-		for (int i = 0; i < Upperbound; i++) if (Vertex[i] && !strstr(TerrainShaders, ((NiD3DVertexShaderEx*)Vertex[i])->ShaderName)) LoadShader(Vertex[i]);
+		for (int i = 0; i < Upperbound; i++) if (FindState(Vertex[i]) && !strstr(TerrainShaders, FindState(Vertex[i])->ShaderName)) LoadShader(Vertex[i]);
 		Upperbound = GetShader(Name, &Pixel, NULL, 0);
-		for (int i = 0; i < Upperbound; i++) if (Pixel[i] && !strstr(TerrainShaders, ((NiD3DPixelShaderEx*)Pixel[i])->ShaderName)) LoadShader(Pixel[i]);
+		for (int i = 0; i < Upperbound; i++) if (FindState(Pixel[i]) && !strstr(TerrainShaders, FindState(Pixel[i])->ShaderName)) LoadShader(Pixel[i]);
 	}
 	else {
 		Upperbound = GetShader(Name, &Vertex, WaterVertexShaders, WaterVertexShadersSize);
@@ -1653,7 +1678,8 @@ void ShaderManager::CreateShader(const char* Name) {
 
 void ShaderManager::LoadShader(NiD3DVertexShader* Shader) {
 	
-	NiD3DVertexShaderEx* VertexShader = (NiD3DVertexShaderEx*)Shader;
+	NiD3DVertexShaderEx* VertexShader = FindState(Shader);
+	if (!VertexShader) return;
 
 	VertexShader->ShaderProg  = (ShaderRecordVertex*)ShaderRecord::LoadShader(VertexShader->ShaderName, NULL);
 	VertexShader->ShaderProgE = (ShaderRecordVertex*)ShaderRecord::LoadShader(VertexShader->ShaderName, "Exteriors\\");
@@ -1663,7 +1689,8 @@ void ShaderManager::LoadShader(NiD3DVertexShader* Shader) {
 
 void ShaderManager::LoadShader(NiD3DPixelShader* Shader) {
 
-	NiD3DPixelShaderEx* PixelShader = (NiD3DPixelShaderEx*)Shader;
+	NiD3DPixelShaderEx* PixelShader = FindState(Shader);
+	if (!PixelShader) return;
 
 	PixelShader->ShaderProg  = (ShaderRecordPixel*)ShaderRecord::LoadShader(PixelShader->ShaderName, NULL);
 	PixelShader->ShaderProgE = (ShaderRecordPixel*)ShaderRecord::LoadShader(PixelShader->ShaderName, "Exteriors\\");
@@ -1681,30 +1708,30 @@ void ShaderManager::DisposeShader(const char* Name) {
 
 	if (!strcmp(Name, "Terrain")) {
 		Upperbound = GetShader(Name, &Vertex, NULL, 0);
-		for (int i = 0; i < GetShader(Name, &Vertex, NULL, 0); i++) if (Vertex[i] && strstr(TerrainShaders, ((NiD3DVertexShaderEx*)Vertex[i])->ShaderName)) ((NiD3DVertexShaderEx*)Vertex[i])->DisposeShader();
+		for (int i = 0; i < GetShader(Name, &Vertex, NULL, 0); i++) if (FindState(Vertex[i]) && strstr(TerrainShaders, FindState(Vertex[i])->ShaderName)) FindState(Vertex[i])->DisposeShader();
 		Upperbound = GetShader(Name, &Pixel, NULL, 0);
-		for (int i = 0; i < GetShader(Name, &Pixel, NULL, 0); i++) if (Pixel[i] && strstr(TerrainShaders, ((NiD3DPixelShaderEx*)Pixel[i])->ShaderName)) ((NiD3DPixelShaderEx*)Pixel[i])->DisposeShader();
+		for (int i = 0; i < GetShader(Name, &Pixel, NULL, 0); i++) if (FindState(Pixel[i]) && strstr(TerrainShaders, FindState(Pixel[i])->ShaderName)) FindState(Pixel[i])->DisposeShader();
 	}
 	else if (!strcmp(Name, "ExtraShaders")) {
 		Upperbound = GetShader(Name, &Vertex, NULL, 0);
-		for (int i = 0; i < GetShader(Name, &Vertex, NULL, 0); i++) if (Vertex[i] && !strstr(TerrainShaders, ((NiD3DVertexShaderEx*)Vertex[i])->ShaderName)) ((NiD3DVertexShaderEx*)Vertex[i])->DisposeShader();
+		for (int i = 0; i < GetShader(Name, &Vertex, NULL, 0); i++) if (FindState(Vertex[i]) && !strstr(TerrainShaders, FindState(Vertex[i])->ShaderName)) FindState(Vertex[i])->DisposeShader();
 		Upperbound = GetShader(Name, &Pixel, NULL, 0);
-		for (int i = 0; i < GetShader(Name, &Pixel, NULL, 0); i++) if (Pixel[i] && !strstr(TerrainShaders, ((NiD3DPixelShaderEx*)Pixel[i])->ShaderName)) ((NiD3DPixelShaderEx*)Pixel[i])->DisposeShader();
+		for (int i = 0; i < GetShader(Name, &Pixel, NULL, 0); i++) if (FindState(Pixel[i]) && !strstr(TerrainShaders, FindState(Pixel[i])->ShaderName)) FindState(Pixel[i])->DisposeShader();
 	}
 	else {
 		Upperbound = GetShader(Name, &Vertex, WaterVertexShaders, WaterVertexShadersSize);
-		for (int i = 0; i < GetShader(Name, &Vertex, WaterVertexShaders, WaterVertexShadersSize); i++) if (Vertex[i]) ((NiD3DVertexShaderEx*)Vertex[i])->DisposeShader();
+		for (int i = 0; i < GetShader(Name, &Vertex, WaterVertexShaders, WaterVertexShadersSize); i++) if (FindState(Vertex[i])) FindState(Vertex[i])->DisposeShader();
 		Upperbound = GetShader(Name, &Pixel, WaterPixelShaders, WaterPixelShadersSize);
-		for (int i = 0; i < GetShader(Name, &Pixel, WaterPixelShaders, WaterPixelShadersSize); i++) if (Pixel[i]) ((NiD3DPixelShaderEx*)Pixel[i])->DisposeShader();
+		for (int i = 0; i < GetShader(Name, &Pixel, WaterPixelShaders, WaterPixelShadersSize); i++) if (FindState(Pixel[i])) FindState(Pixel[i])->DisposeShader();
 		if (!strcmp(Name, "Water")) {
 			Upperbound = GetShader("WaterHeightMap", &Vertex, WaterVertexShaders, WaterVertexShadersSize);
-			for (int i = 0; i < GetShader("WaterHeightMap", &Vertex, WaterVertexShaders, WaterVertexShadersSize); i++) if (Vertex[i]) ((NiD3DVertexShaderEx*)Vertex[i])->DisposeShader();
+			for (int i = 0; i < GetShader("WaterHeightMap", &Vertex, WaterVertexShaders, WaterVertexShadersSize); i++) if (FindState(Vertex[i])) FindState(Vertex[i])->DisposeShader();
 			Upperbound = GetShader("WaterHeightMap", &Pixel, WaterPixelShaders, WaterPixelShadersSize);
-			for (int i = 0; i < GetShader("WaterHeightMap", &Pixel, WaterPixelShaders, WaterPixelShadersSize); i++) if (Pixel[i]) ((NiD3DPixelShaderEx*)Pixel[i])->DisposeShader();
+			for (int i = 0; i < GetShader("WaterHeightMap", &Pixel, WaterPixelShaders, WaterPixelShadersSize); i++) if (FindState(Pixel[i])) FindState(Pixel[i])->DisposeShader();
 			Upperbound = GetShader("WaterDisplacement", &Vertex, WaterVertexShaders, WaterVertexShadersSize);
-			for (int i = 0; i < GetShader("WaterDisplacement", &Vertex, WaterVertexShaders, WaterVertexShadersSize); i++) if (Vertex[i]) ((NiD3DVertexShaderEx*)Vertex[i])->DisposeShader();
+			for (int i = 0; i < GetShader("WaterDisplacement", &Vertex, WaterVertexShaders, WaterVertexShadersSize); i++) if (FindState(Vertex[i])) FindState(Vertex[i])->DisposeShader();
 			Upperbound = GetShader("WaterDisplacement", &Pixel, WaterPixelShaders, WaterPixelShadersSize);
-			for (int i = 0; i < GetShader("WaterDisplacement", &Pixel, WaterPixelShaders, WaterPixelShadersSize); i++) if (Pixel[i]) ((NiD3DPixelShaderEx*)Pixel[i])->DisposeShader();
+			for (int i = 0; i < GetShader("WaterDisplacement", &Pixel, WaterPixelShaders, WaterPixelShadersSize); i++) if (FindState(Pixel[i])) FindState(Pixel[i])->DisposeShader();
 		}
 	}
 
@@ -1935,7 +1962,9 @@ void ShaderManager::DisposeEffect(EffectRecord::EffectRecordType EffectType) {
 /*
 * Renders the effect that have been set to enabled.
 */
+#include "ReloadedPass.h"
 void ShaderManager::RenderEffects(IDirect3DSurface9* RenderTarget) {
+	ReloadedPass Pass(TheRenderManager->device);
 	
 	ffi::EffectsStruct* Effects = &TheSettingManager->Config->Effects;
 	IDirect3DDevice9* Device = TheRenderManager->device;

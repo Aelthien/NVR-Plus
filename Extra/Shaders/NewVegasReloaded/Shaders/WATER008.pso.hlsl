@@ -39,11 +39,9 @@ sampler2D DepthMap : register(s4);
 sampler2D TESR_RenderedBuffer : register(s5) = sampler_state { };
 sampler2D TESR_DepthBuffer : register(s6) = sampler_state { };
 
-static const float nearZ = TESR_ProjectionTransform._34 / TESR_ProjectionTransform._33;
-static const float farZ = (TESR_ProjectionTransform._33 * nearZ) / (TESR_ProjectionTransform._33 - 1.0f);
-static const float Zmul = nearZ * farZ;
-static const float Zdiff = farZ - nearZ;
-static const float depthRange = nearZ - farZ;
+#define TESR_WATER_PASS
+#define TESR_WORLD_RAYS
+#include "../Includes/Depth.hlsl"
 
 static const float4x4 ditherMat = { 0.0588, 0.5294, 0.1765, 0.6471,
 									0.7647, 0.2941, 0.8824, 0.4118,
@@ -89,22 +87,6 @@ struct PS_OUTPUT {
 };
 
 // Code:
-float3 toWorld(float2 tex)
-{
-    float3 v = float3(TESR_ViewTransform[2][0], TESR_ViewTransform[2][1], TESR_ViewTransform[2][2]);
-    v += (1/TESR_ProjectionTransform[0][0] * (2*tex.x-1)).xxx * float3(TESR_ViewTransform[0][0], TESR_ViewTransform[0][1], TESR_ViewTransform[0][2]);
-    v += (-1/TESR_ProjectionTransform[1][1] * (2*tex.y-1)).xxx * float3(TESR_ViewTransform[1][0], TESR_ViewTransform[1][1], TESR_ViewTransform[1][2]);
-    return v;
-}
-
-float readDepth(in float2 coord : TEXCOORD0)
-{
-	float posZ = tex2D(TESR_DepthBuffer, coord).x;
-	posZ = Zmul / ((posZ * Zdiff) - farZ);
-
-	return posZ;
-}
-
 float3 getWaterNorm( float2 tex, float dist, float camera_vector_z, inout float3 specNorm, inout float height )
 {
 	float choppiness = TESR_WaveParams.x;
@@ -146,9 +128,9 @@ PS_OUTPUT main(VS_OUTPUT IN, float2 PixelPos : VPOS) {
 
     float4 color = tex2D(TESR_RenderedBuffer, UVCoord);
     float depth = readDepth(UVCoord);
-    float3 camera_vector = toWorld(UVCoord);
+    float3 camera_vector = rayDirection(UVCoord);
 	float3 norm_camera_vector = normalize( camera_vector );
-    float3 world_pos = eyepos + camera_vector*depth;
+    float3 world_pos = eyepos + toWorld(UVCoord, depth);
 
 	clip(-world_pos.z);
 
@@ -168,13 +150,13 @@ PS_OUTPUT main(VS_OUTPUT IN, float2 PixelPos : VPOS) {
 	float height = 0;
 	normal = getWaterNorm( surfPos, depth - uw_pos, -camera_vector.z, specNorm, height);
 	//eyepos.z += height;
-	//world_pos = eyepos + camera_vector*depth;
+	//world_pos = eyepos + toWorld(UVCoord, depth);
 	//uw_pos = world_pos.z / camera_vector.z;
 
 	float4 refract_color = color;
 
 	float2 refPos = UVCoord + 0.01*normal.yx;
-	float3 refract_world_pos = eyepos + toWorld( refPos )*readDepth( refPos );
+	float3 refract_world_pos = eyepos + toWorld(refPos, readDepth(refPos));
 
 	if (refract_world_pos.z < 0)
 		refract_color = tex2D( TESR_RenderedBuffer, refPos );

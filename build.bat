@@ -14,7 +14,11 @@ if "%PROJECT%" NEQ "NewVegasReloaded" (
 )
 
 @REM build project
-msbuild -target:%PROJECT% /property:Configuration=Release /property:Platform=x86 -m
+if "%PROJECT%" == "NewVegasReloaded" (
+    msbuild NewVegasReloaded\NewVegasReloaded.vcxproj "/p:SolutionDir=%CD%\\" /p:Configuration=Release /p:Platform=Win32 /p:PlatformToolset=v143 /p:PreferredToolArchitecture=x64 -m
+) else (
+    msbuild -target:%PROJECT% /property:Configuration=Release /property:Platform=x86 -m
+)
 
 if %ERRORLEVEL% NEQ 0 (
     echo Build has failed. Deploy aborted.
@@ -23,7 +27,7 @@ if %ERRORLEVEL% NEQ 0 (
 )
 
 @REM Cleanup in case of previous build
-rmdir "build" /s /q
+if exist "build\%PROJECT%" rmdir "build\%PROJECT%" /s /q
 
 if "%PROJECT%" == "NewVegasReloaded" (
     SET "FOLDER=nvse"
@@ -35,6 +39,11 @@ if "%PROJECT%" == "OblivionReloaded" (
 @REM Copy dll & pdb
 xcopy "%PROJECT%\Release\%PROJECT%.dll" "build\%PROJECT%\%FOLDER%\Plugins\" /y /d
 xcopy "%PROJECT%\Release\%PROJECT%.pdb" "build\%PROJECT%\%FOLDER%\Plugins\" /y /d
+
+if "%PROJECT%" == "NewVegasReloaded" (
+    xcopy "Configurator\target\release\Configurator.dll" "build\%PROJECT%\%FOLDER%\Plugins\" /y /d
+    if errorlevel 1 exit /b 1
+)
 
 @REM Copy config
 xcopy "Extra\%PROJECT%.dll.config" "build\%PROJECT%\%FOLDER%\Plugins\" /y /d

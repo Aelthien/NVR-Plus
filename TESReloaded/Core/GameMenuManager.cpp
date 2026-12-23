@@ -39,9 +39,11 @@ extern "C" void SwitchEnabled(const char* shader) {
 
 
 bool GameMenuManager::OnKeyDown(UInt16 keyIdx ){
+#ifndef NEWVEGAS
 	if(InputInterface){
 		return InputInterface->IsKeyPressedReal(keyIdx);
 	}
+#endif
 	return Global->OnKeyDown(keyIdx);
 }
 

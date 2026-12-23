@@ -8,7 +8,6 @@ float4 TESR_ReciprocalResolution;
 float4 TESR_AmbientOcclusionAOData;
 float4 TESR_AmbientOcclusionData;
 float4 TESR_DepthConstants;
-float4 TESR_CameraData;
 float4 TESR_FogDistance; // x: fog start, y: fog end, z: weather percentage, w: sun glare
 float4 TESR_FogColor;
 
@@ -17,13 +16,10 @@ sampler2D TESR_DepthBuffer : register(s1) = sampler_state { ADDRESSU = CLAMP; AD
 sampler2D TESR_SourceBuffer : register(s2) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
 sampler2D TESR_NoiseSampler : register(s3) < string ResourceName = "Effects\noise.dds"; > = sampler_state { ADDRESSU = WRAP; ADDRESSV = WRAP; MAGFILTER = NONE; MINFILTER = NONE; MIPFILTER = NONE; };
 
-static const float nearZ = TESR_CameraData.x;
-static const float farZ = TESR_CameraData.y;
+#include "../Includes/Depth.hlsl"
 static const float aspectRatio = TESR_CameraData.z;
 static const float fov = TESR_CameraData.w;
-static const float depthRange = farZ - nearZ;
 static const float halfFOV = radians(fov*0.5);
-static const float Q = farZ/(farZ - nearZ);
 
 static const float AOsamples = TESR_AmbientOcclusionAOData.x;
 static const float AOstrength = TESR_AmbientOcclusionAOData.y;
@@ -103,23 +99,6 @@ float invLerp(float from, float to, float value){
   return (value - from) / (to - from);
 }
  
-float readDepth(in float2 coord : TEXCOORD0)
-{
-	float Depth = tex2D(TESR_DepthBuffer, coord).x;;
-    float ViewZ = (-nearZ *Q) / (Depth - Q);
-	return ViewZ;
-}
-
-
-float3 reconstructPosition(float2 uv)
-{
-	float4 screenpos = float4(uv * 2.0 - 1.0f, tex2D(TESR_DepthBuffer, uv).x, 1.0f);
-	screenpos.y = -screenpos.y;
-	float4 viewpos = mul(screenpos, TESR_InvProjectionTransform);
-	viewpos.xyz /= viewpos.w;
-	return viewpos.xyz;
-}
-
 float3 projectPosition(float3 position){
 	float4 projection = mul(float4 (position, 1.0), TESR_ProjectionTransform);
 	projection.xyz /= projection.w;
@@ -215,7 +194,7 @@ float4 SSAO(VSOUT IN) : COLOR0
 	float bias = saturate(AOangleBias);
 
 	float3 origin = reconstructPosition(coord);
-	if (origin.z > endFade) return 1.0;
+	if (focusDistance(origin.z) > endFade) return 1.0;
 
 	for (int i = 0; i < kernelSize; ++i) {
 		// generate random samples in a unit sphere (random vector coordinates from -1 to 1);
@@ -264,10 +243,10 @@ float4 SSAO(VSOUT IN) : COLOR0
 	occlusion = 1.0 - occlusion/kernelSize * AOstrength;
 
 	float fogColor = Desaturate(TESR_FogColor).x;
-	float darkness = clamp(lerp(occlusion, fogColor, fogCoeff(origin.z)), occlusion, 1.0);
+	float darkness = clamp(lerp(occlusion, fogColor, fogCoeff(focusDistance(origin.z))), occlusion, 1.0);
 
-	if (origin.z > startFade){
-		darkness = lerp(darkness, 1.0, saturate(invLerp(0.0, endFade, origin.z)));
+	if (focusDistance(origin.z) > startFade){
+		darkness = lerp(darkness, 1.0, saturate(invLerp(0.0, endFade, focusDistance(origin.z))));
 	}
 
 	return float4(darkness, packDepth(origin.z), 1.0);
@@ -283,7 +262,7 @@ float4 BlurPS(VSOUT IN, uniform float2 OffsetMask) : COLOR0
 
 	// float Depth1 = unpackDepth(ao.gb);
 	float Depth1 = readDepth(IN.UVCoord);
-	clip(endFade - Depth1);
+	clip(endFade - focusDistance(Depth1));
 
 	int i = 0;
     for (i = 0; i < cKernelSize; i++)

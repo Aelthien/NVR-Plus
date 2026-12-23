@@ -1,4 +1,8 @@
 #include "RenderManager.h"
+D3DXVECTOR4 RenderManager::ClassicFocus(0, 0, 0, 0);
+DWORD RenderManager::ClassicUpdated = 0;
+bool RenderManager::InReloadedPass = false;
+
 #define RESZ_CODE 0x7FA05000
 
 void RenderManager::CreateD3DMatrix(D3DMATRIX* Matrix, NiTransform* Transform) {
@@ -123,6 +127,7 @@ void RenderManager::SetupSceneCamera() {
 		NiMatrix33* WorldRotate = &Camera->m_worldTransform.rot;
 		NiPoint3* WorldTranslate = &Camera->m_worldTransform.pos;
 		NiFrustum* Frustum = &Camera->Frustum;
+		if (Frustum->Ortho) Loc = *WorldTranslate;
 		float FrustumWidth = Frustum->Right - Frustum->Left;
 		float FrustumHeight = Frustum->Top - Frustum->Bottom;
 		
@@ -226,8 +231,11 @@ void RenderManager::SetupSceneCamera() {
 		projMatrix._43 = -Q * nearZ;
 		projMatrix._44 = 0.0f;
 
-		WorldViewProjMatrix = worldMatrix * viewMatrix * projMatrix;
+		if (Frustum->Ortho)
+			D3DXMatrixOrthoOffCenterLH(&projMatrix, Frustum->Left, Frustum->Right, Frustum->Bottom, Frustum->Top, nearZ, farZ);
+
 		ViewProjMatrix = viewMatrix * projMatrix;
+		WorldViewProjMatrix = Frustum->Ortho ? ViewProjMatrix : worldMatrix * ViewProjMatrix;
 		D3DXMatrixInverse(&InvProjMatrix, NULL, &projMatrix);
 		InvViewProjMatrix = InvProjMatrix * invViewMatrix;
 
@@ -244,6 +252,18 @@ void RenderManager::SetupSceneCamera() {
 		DepthConstants.z = DepthConstants.x * DepthConstants.y; // Zmult
 		DepthConstants.w = DepthConstants.y - DepthConstants.x; // Zdiff
 
+		ProjectionData = D3DXVECTOR4(Frustum->Ortho ? 1.f : 0.f, FrustumWidth * .5f, FrustumHeight * .5f, 0.f);
+		if (Frustum->Ortho) {
+			FOVData = D3DXVECTOR4(0, 0, 0, 0);
+			DepthConstants = D3DXVECTOR4(nearZ, farZ, 0, 0);
+			D3DXVECTOR4 Focus = ClassicFocus;
+			if (!ClassicUpdated || GetTickCount() - ClassicUpdated > 250 || fabsf(Focus.w - FrustumWidth) > 0.1f) {
+				Focus = Player ? D3DXVECTOR4(Player->pos.x, Player->pos.y, Player->pos.z, 0) : CameraPosition;
+			}
+			FocusOffset = Focus - CameraPosition;
+			FocusOffset.w = 0;
+			ProjectionData.w = FocusOffset.x * Forward.x + FocusOffset.y * Forward.y + FocusOffset.z * Forward.z;
+		}
 		CameraData.x = nearZ;
 		CameraData.y = farZ;
 		CameraData.z = FrustumWidth / FrustumHeight;
@@ -401,6 +421,7 @@ void RenderManager::CheckAndTakeScreenShot(IDirect3DSurface9* RenderTarget){
 }
 
 
+#ifndef NEWVEGAS
 void NiD3DVertexShaderEx::SetupShader(IDirect3DVertexShader9* CurrentVertexHandle) {
 
 	if (ShaderProgE && Player->GetWorldSpace()) {
@@ -456,6 +477,8 @@ void NiD3DPixelShaderEx::DisposeShader() {
 	if (ShaderProg) delete ShaderProg; ShaderProg = NULL;
 
 }
+
+#endif
 
 void DWNode::Create() { 
 	

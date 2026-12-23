@@ -9,9 +9,13 @@ sampler2D TESR_RenderedBuffer : register(s0) = sampler_state {ADDRESSU = CLAMP; 
 sampler2D TESR_DepthBuffer : register(s1) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
 sampler2D TESR_SourceBuffer : register(s2) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
 
-static const float nearZ = TESR_ProjectionTransform._43 / TESR_ProjectionTransform._33;
-static const float farZ = (TESR_ProjectionTransform._33 * nearZ) / (TESR_ProjectionTransform._33 - 1.0f);
-static const float depthRange = (nearZ - farZ) * 0.01;
+#include "../Includes/Depth.hlsl"
+float rangeDepth(float2 uv)
+{
+    if (TESR_ProjectionData.x) return max(0.01, focusDistance(readDepth(uv))) / depthRange;
+    return readDepth01(uv);
+}
+static const float effectRange = depthRange * 0.01;
 static const float k = 0.00001;
 static const float eps = 0.000001;
 static const float FocusPoint = 60.0;
@@ -39,13 +43,8 @@ VSOUT FrameVS(VSIN IN)
 	return OUT;
 }
  
-float readDepth(in float2 coord : TEXCOORD0)
-{
-	float posZ = tex2D(TESR_DepthBuffer, coord).x;
-	return (2.0f * nearZ) / (nearZ + farZ - posZ * (farZ - nearZ));
-}
  
-static float focus = readDepth(float2(0.5, 0.5));
+static float focus = rangeDepth(float2(0.5, 0.5));
 
 static float2 taps[12] =
 {
@@ -65,8 +64,8 @@ static float2 taps[12] =
 
 float4 DoF(VSOUT IN) : COLOR0
 {
-	float s = focus * depthRange;
-	float z = readDepth(IN.UVCoord) * depthRange;
+	float s = focus * effectRange;
+	float z = rangeDepth(IN.UVCoord) * effectRange;
 
 	float fpf = clamp(1 / s + FocusPoint, FocusPower, FocusPower + Accomodation);
 	float c = TESR_DepthOfFieldData.z * (FocusPoint - fpf + 1 / z) / FocusPoint / k;
@@ -104,9 +103,9 @@ float4 SmartBlur(VSOUT IN) : COLOR0
 float4 BlurPS(VSOUT IN, uniform bool VertBlur) : COLOR0
 {
 	float3 color;
-	float depth = readDepth(IN.UVCoord);
-    float s = focus * depthRange;
-    float z = depth * depthRange;
+	float depth = rangeDepth(IN.UVCoord);
+    float s = focus * effectRange;
+    float z = depth * effectRange;
 	
 	if (!DistantBlur || depth < 1) {
 		float fpf = clamp(1 / s + FocusPoint, FocusPower, FocusPower + Accomodation);

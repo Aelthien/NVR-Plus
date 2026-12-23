@@ -5,13 +5,12 @@ class CommandInfo;
 class PluginInterface {
 public:
 	enum Interface {
-		kInterface_Console = 0,
-		kInterface_Serialization,
-		kInterface_StringVar,
-		kInterface_IO,
+		kInterface_Serialization = 0,
+		kInterface_Console,
 		kInterface_Messaging,
-		kInterface_ArrayVar,
 		kInterface_CommandTable,
+		kInterface_StringVar,
+		kInterface_ArrayVar,
 		kInterface_Script,
 	};
 
@@ -23,6 +22,7 @@ public:
 	bool	(*RegisterCommand)(CommandInfo* Info);
 	void	(*SetOpcodeBase)(UInt32 Opcode);
 	void*	(*QueryInterface)(UInt32 ID);
+	UInt32	(*GetPluginHandle)();
 };
 
 class PluginInfo {

@@ -24,7 +24,7 @@ void InitializeManagers() {
 	TextureManager::Initialize();
 	ShaderManager::Initialize();
 	FrameRateManager::Initialize();
-	GameMenuManager::Initialize();
+	GameMenuManager::Initialize(TheSettingManager->Interface);
 	GameEventManager::Initialize();
 	ShadowManager::Initialize();
 	CameraManager::Initialize();

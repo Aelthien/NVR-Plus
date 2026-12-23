@@ -16,21 +16,19 @@ void __fastcall RenderHook(Main* This, UInt32 edx, BSRenderedTexture* RenderedTe
 void (__thiscall* SetShaders)(BSShader*, UInt32) = (void (__thiscall*)(BSShader*, UInt32))Hooks::SetShaders;
 void __fastcall SetShadersHook(BSShader* This, UInt32 edx, UInt32 PassIndex) {
 	
-	NiGeometry* Geometry = *(NiGeometry**)(*(void**)0x011F91E0);
 	NiD3DPass* Pass = *(NiD3DPass**)0x0126F74C;
-	NiD3DVertexShaderEx* VertexShader = (NiD3DVertexShaderEx*)Pass->VertexShader;
-	NiD3DPixelShaderEx* PixelShader = (NiD3DPixelShaderEx*)Pass->PixelShader;
-
-	if (VertexShader && PixelShader) {
-		VertexShader->SetupShader(TheRenderManager->renderState->GetVertexShader());
-		PixelShader->SetupShader(TheRenderManager->renderState->GetPixelShader());
+	if (Pass) {
+		NiD3DVertexShaderEx* Vertex = NiD3DVertexShaderEx::Find(Pass->VertexShader);
+		NiD3DPixelShaderEx* Pixel = NiD3DPixelShaderEx::Find(Pass->PixelShader);
+		if (Vertex) Vertex->SetupShader(TheRenderManager->renderState->GetVertexShader());
+		if (Pixel) Pixel->SetupShader(TheRenderManager->renderState->GetPixelShader());
 		if (TheSettingManager->Config->Develop.DebugMode && Global->OnKeyDown(0x17)) {
-			char Name[256];
-			sprintf(Name, "Pass %i %s, %s (%s %s)", PassIndex, Pointers::Functions::GetPassDescription(PassIndex), Geometry->m_pcName, VertexShader->ShaderName, PixelShader->ShaderName);
-			if (VertexShader->ShaderHandle == VertexShader->ShaderHandleBackup) strcat(Name, " - Vertex: vanilla");
-			if (PixelShader->ShaderHandle == PixelShader->ShaderHandleBackup) strcat(Name, " - Pixel: vanilla");
-			Logger::Log("%s", Name);
-			//DWNode::AddNode(Name, Geometry->m_parent, Geometry);
+			NiGeometry* Geometry = *(NiGeometry**)0x011F91E0;
+			Logger::Log("Pass %i %s, %s (%s %s)%s%s", PassIndex, Pointers::Functions::GetPassDescription(PassIndex),
+				Geometry && Geometry->m_pcName ? Geometry->m_pcName : "?",
+				Vertex ? Vertex->ShaderName : "untracked", Pixel ? Pixel->ShaderName : "untracked",
+				Vertex && Pass->VertexShader->ShaderHandle == Vertex->ShaderHandleBackup ? " - Vertex: vanilla" : "",
+				Pixel && Pass->PixelShader->ShaderHandle == Pixel->ShaderHandleBackup ? " - Pixel: vanilla" : "");
 		}
 	}
 	(*SetShaders)(This, PassIndex);
@@ -192,7 +190,7 @@ void __cdecl ProcessImageSpaceShadersHook(NiDX9Renderer* Renderer, BSRenderedTex
 
 static void RenderMainMenuMovie() {
 
-	if (TheSettingManager->Config->Main.ReplaceIntro && InterfaceManager->IsActive(Menu::MenuType::kMenuType_Main))
+	if (TheSettingManager->Config->Main.ReplaceIntroAndMainMenuBackgroundVideos && InterfaceManager->IsActive(Menu::MenuType::kMenuType_Main))
 		TheBinkManager->Render(MainMenuMovie);
 	else
 		TheBinkManager->Close();

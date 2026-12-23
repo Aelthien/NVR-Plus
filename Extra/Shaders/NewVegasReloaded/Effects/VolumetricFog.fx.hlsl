@@ -8,9 +8,13 @@ float4 TESR_VolumetricFogData;
 sampler2D TESR_RenderedBuffer : register(s0) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
 sampler2D TESR_DepthBuffer : register(s1) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
 
-static const float nearZ = TESR_ProjectionTransform._43 / TESR_ProjectionTransform._33;
-static const float farZ = (TESR_ProjectionTransform._33 * nearZ) / (TESR_ProjectionTransform._33 - 1.0f);
-static const float depthRange = nearZ - farZ;
+#include "../Includes/Depth.hlsl"
+float rangeDepth(float2 uv)
+{
+    if (TESR_ProjectionData.x) return max(0.01, focusDistance(readDepth(uv))) / depthRange;
+    return readDepth01(uv);
+}
+static const float effectRange = depthRange;
 
 struct VSOUT
 {
@@ -32,17 +36,11 @@ VSOUT FrameVS(VSIN IN)
 	return OUT;
 }
 
-float readDepth(in float2 coord : TEXCOORD0)
-{
-	float posZ = tex2D(TESR_DepthBuffer, coord).x;
-	return (2.0f * nearZ) / (nearZ + farZ - posZ * (farZ - nearZ));
-}
-
 float4 VolumetricFog(VSOUT IN) : COLOR0 {
 	
 	float3 color = tex2D(TESR_RenderedBuffer, IN.UVCoord).rgb;
-    float depth = readDepth(IN.UVCoord);
-	float distance = depth * depthRange;
+    float depth = rangeDepth(IN.UVCoord);
+	float distance = depth * effectRange;
 	float FogAmount = 1.0f - exp(-max(0.0f, distance - TESR_FogData.x) / ((TESR_FogData.y - TESR_FogData.x) * TESR_VolumetricFogData.x));
 	
 	color = lerp(color, TESR_FogColor.rgb * TESR_VolumetricFogData.y, FogAmount * TESR_VolumetricFogData.z);

@@ -21,5 +21,7 @@ public:
 	ID3DXFont*									FontStatus;
 	RECT										Rect;
 	RECT										RectShadow;
+#ifndef NEWVEGAS
 	OBSEInputInterface* 						InputInterface;
+#endif
 };

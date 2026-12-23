@@ -1,0 +1,3 @@
+MSBuild version 17.14.23+b0019275e for .NET Framework
+C:\Repositories\NVR-Plus\TESReloaded\Core\TextureManager.cpp(32,26): warning C4101: 'texture': unreferenced local variable [C:\Repositories\NVR-Plus\NewVegasReloaded\NewVegasReloaded.vcxproj]
+DebugManager.obj : warning LNK4075: ignoring '/EDITANDCONTINUE' due to '/OPT:REF' specification [C:\Repositories\NVR-Plus\NewVegasReloaded\NewVegasReloaded.vcxproj]

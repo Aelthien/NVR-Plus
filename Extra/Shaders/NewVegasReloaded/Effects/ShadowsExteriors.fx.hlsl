@@ -26,10 +26,9 @@ sampler2D TESR_ShadowMapBufferFar : register(s4) = sampler_state { ADDRESSU = CL
 sampler2D TESR_ShadowMapBufferLod : register(s5) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = ANISOTROPIC; MIPFILTER = LINEAR; };
 sampler2D TESR_SourceBuffer : register(s6) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
 
-static const float nearZ = TESR_ProjectionTransform._43 / TESR_ProjectionTransform._33;
-static const float farZ = (TESR_ProjectionTransform._33 * nearZ) / (TESR_ProjectionTransform._33 - 1.0f);
-static const float Zmul = nearZ * farZ;
-static const float Zdiff = farZ - nearZ;
+float4 TESR_FocusOffset;
+#define TESR_WORLD_RAYS
+#include "../Includes/Depth.hlsl"
 static const float DARKNESS = TESR_ShadowData.y;
 static const float MIN_VARIANCE = 0.000005;
 static const float BLEED_CORRECTION = 0.4;
@@ -54,22 +53,6 @@ VSOUT FrameVS(VSIN IN)
 	OUT.UVCoord = IN.UVCoord;
 	return OUT;
 }
-
-float readDepth(in float2 coord : TEXCOORD0)
-{
-	float posZ = tex2D(TESR_DepthBuffer, coord).x;
-	posZ = nearZ * farZ / ((posZ * (farZ - nearZ)) - farZ);
-	return posZ;
-}
-
-float3 toWorld(float2 tex)
-{
-	float3 v = float3(TESR_ViewTransform[0][2], TESR_ViewTransform[1][2], TESR_ViewTransform[2][2]);
-	v += (1 / TESR_ProjectionTransform[0][0] * (2 * tex.x - 1)).xxx * float3(TESR_ViewTransform[0][0], TESR_ViewTransform[1][0], TESR_ViewTransform[2][0]);
-	v += (-1 / TESR_ProjectionTransform[1][1] * (2 * tex.y - 1)).xxx * float3(TESR_ViewTransform[0][1], TESR_ViewTransform[1][1], TESR_ViewTransform[2][1]);
-	return v;
-}
-
 
 float linstep(float low, float high, float t)
 {
@@ -221,13 +204,14 @@ float4 Shadow(VSOUT IN) : COLOR0
 
 	float Shadow = 1.0f;
 	float depth = readDepth(IN.UVCoord);
-	float3 camera_vector = toWorld(IN.UVCoord) * depth;
+	float3 camera_vector = toWorld(IN.UVCoord, depth);
 	float4 world_pos = float4(TESR_CameraPosition.xyz + camera_vector, 1.0f);
 
 	// check if surface is above water
 	if (world_pos.z > TESR_WaterSettings.x) {
 		float4 pos = mul(world_pos, TESR_WorldViewProjectionTransform);
 
+		if (TESR_ProjectionData.x) depth = length(camera_vector - TESR_FocusOffset.xyz);
 		Shadow = saturate(GetLightAmount(pos, depth));
 
 		// fade shadows to light when sun is low

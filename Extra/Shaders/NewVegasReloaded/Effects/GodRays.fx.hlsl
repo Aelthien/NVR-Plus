@@ -23,8 +23,7 @@ static const float2 sunview_v = mul(sp / d, TESR_ViewTransform).xy;
 static const float2 sunview = float2(0.5f, 0.5f) + sunview_v.xy * texproj;
 static const float raspect = 1.0f / TESR_ReciprocalResolution.z;
 
-static const float nearZ = TESR_ProjectionTransform._43 / TESR_ProjectionTransform._33;
-static const float farZ = (TESR_ProjectionTransform._33 * nearZ) / (TESR_ProjectionTransform._33 - 1.0f);
+#include "../Includes/Depth.hlsl"
 static const float forward = dot(-TESR_SunDirection, TESR_CameraForward);
 static const int ShaftPasses = int(TESR_GodRaysData.x);
  
@@ -43,13 +42,6 @@ VSOUT FrameVS(VSIN IN) {
 	OUT.vertPos = IN.vertPos;
 	OUT.UVCoord = IN.UVCoord;
 	return OUT;
-}
-
-float readDepth01(in float2 coord : TEXCOORD0) {
-	
-	float posZ = tex2D(TESR_DepthBuffer, coord).x;
-	return (2.0f * nearZ) / (nearZ + farZ - posZ * (farZ - nearZ));
-	
 }
 
 float4 RayMask(VSOUT IN) : COLOR0 {

@@ -17,10 +17,8 @@ sampler2D TESR_RenderedBuffer : register(s0) = sampler_state { ADDRESSU = CLAMP;
 sampler2D TESR_DepthBuffer : register(s1) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
 sampler2D TESR_WaterHeightMapBuffer : register(s2) = sampler_state { ADDRESSU = WRAP; ADDRESSV = WRAP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = NONE; };
 
-static const float nearZ = TESR_ProjectionTransform._43 / TESR_ProjectionTransform._33;
-static const float farZ = (TESR_ProjectionTransform._33 * nearZ) / (TESR_ProjectionTransform._33 - 1.0f);
-static const float Zmul = nearZ * farZ;
-static const float rangeZ = farZ - nearZ;
+#define TESR_WORLD_RAYS
+#include "../Includes/Depth.hlsl"
 static const float frame = TESR_GameTime.z * TESR_WaveParams.z * 1.5;
 
 static const float4x4 ditherMat = { 0.0588, 0.5294, 0.1765, 0.6471,
@@ -45,30 +43,14 @@ VSOUT FrameVS(VSIN IN) {
 	return OUT;
 }
 
-float3 toWorld(float2 tex) {
-	
-    float3 v = float3(TESR_ViewTransform[0][2], TESR_ViewTransform[1][2], TESR_ViewTransform[2][2]);
-    v += (1 / TESR_ProjectionTransform[0][0] * (2 * tex.x - 1)).xxx * float3(TESR_ViewTransform[0][0], TESR_ViewTransform[1][0], TESR_ViewTransform[2][0]);
-    v += (-1 / TESR_ProjectionTransform[1][1] * (2 * tex.y - 1)).xxx * float3(TESR_ViewTransform[0][1], TESR_ViewTransform[1][1], TESR_ViewTransform[2][1]);
-    return v;
-	
-}
-
-float readDepth(in float2 coord : TEXCOORD0) {
-	
-	float posZ = tex2D(TESR_DepthBuffer, coord).x;
-	posZ = Zmul / ((posZ * rangeZ) - farZ);
-	return posZ;
-	
-}
-
 float4 Water( VSOUT IN ) : COLOR0 {
 	
 	float3 eyepos = float3(TESR_CameraPosition.x, TESR_CameraPosition.y, TESR_CameraPosition.z - TESR_WaterSettings.x);	
 	
     float4 color = tex2D(TESR_RenderedBuffer, IN.UVCoord);
     float depth = readDepth(IN.UVCoord);
-    float3 camera_vector = toWorld(IN.UVCoord);
+    eyepos += rayOffset(IN.UVCoord);
+    float3 camera_vector = rayDirection(IN.UVCoord);
 	float3 norm_camera_vector = normalize(camera_vector);
 	
 	float causticsStrength = TESR_WaterVolume.x;
@@ -83,7 +65,7 @@ float4 Water( VSOUT IN ) : COLOR0 {
 	float uw_pos = world_pos.z / camera_vector.z;
 	float2 screenPos = IN.UVCoord / TESR_ReciprocalResolution.xy;
 	float eyeDist = eyepos.z / camera_vector.z;
-	bool clipping = eyeDist > nearZ;
+	bool clipping = eyeDist > -nearZ;
 	
 	float4 water_result = color;
 	

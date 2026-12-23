@@ -241,6 +241,9 @@ public:
 	IDirect3DPixelShader9*	ShaderHandle;
 };
 
+#ifdef NEWVEGAS
+#include "Hooks/NewVegas/ShaderState.h"
+#else
 class NiD3DVertexShaderEx : public NiD3DVertexShader {
 public:
 	void					SetupShader(IDirect3DVertexShader9* CurrentVertexHandle);
@@ -264,6 +267,8 @@ public:
 	IDirect3DPixelShader9*	ShaderHandleBackup;
 	char					ShaderName[40];
 };
+
+#endif
 
 class EffectRecord : public ShaderProgram {
 public:

@@ -482,6 +482,13 @@ D3DXMATRIX ShadowManager::GetCascadeViewProj(ShadowMapTypeEnum ShadowMapType, ff
 	float yn = znear * tanHalfVFOV;
 	float yf = zfar * tanHalfVFOV;
 
+	if (Camera->Frustum.Ortho) {
+		xn = xf = w * .5f;
+		yn = yf = h * .5f;
+		znear = -Radius;
+		zfar = Radius;
+	}
+
 	D3DXVECTOR4 frustrumPoints[8];
 
 	// near face
@@ -503,7 +510,13 @@ D3DXMATRIX ShadowManager::GetCascadeViewProj(ShadowMapTypeEnum ShadowMapType, ff
 	float top = 0.0f;
 
 	// transform from camera to world then to light space
-	D3DXMATRIX m = TheRenderManager->InvViewMatrix * View;
+	D3DXMATRIX Basis = TheRenderManager->InvViewMatrix;
+	if (Camera->Frustum.Ortho) {
+		Basis._41 = TheRenderManager->FocusOffset.x;
+		Basis._42 = TheRenderManager->FocusOffset.y;
+		Basis._43 = TheRenderManager->FocusOffset.z;
+	}
+	D3DXMATRIX m = Basis * View;
 	D3DXVECTOR4 p;
 	for (int i = 0; i < 8; i++) {
 		D3DXVec4Transform(&p, &frustrumPoints[i], &m);
@@ -546,9 +559,10 @@ void ShadowManager::ClearShadowsMaps() {
 	bool clearExt = WasEnabledExt || TheSettingManager->Config->ShadowsExterior.Enabled;
 	bool clearInt = WasEnabledInt || TheSettingManager->Config->ShadowsInterior.Enabled;
 	IDirect3DDevice9* Device = TheRenderManager->device;
+	Device->BeginScene();
+#ifndef NEWVEGAS
 	BSTextureManager* manager = *BSTextureManager::Singleton;
 	int id = 0;
-	Device->BeginScene();
 
 	for (NiTList<BSRenderedTexture>::Entry* i = manager->unk30.start; i != nullptr; i = i->next, id++) {
 		if (id > 0 && id % TheRenderManager->MaxRenderTargets  == 0) Device->Clear(0L, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, D3DXCOLOR(1.0f, 1.0f, 1.0f, 1.0f), 1.0f, 0L);
@@ -578,6 +592,7 @@ void ShadowManager::ClearShadowsMaps() {
 		else Pointers::Functions::SetTextureCanopyMap(TheShadowManager->BackupCanopyMap);
 	}
 
+#endif
 	if (clearExt) {
 		for (UInt32 i = ShadowMapTypeEnum::MapNear; i <= ShadowMapTypeEnum::MapOrtho; i++) {
 			Device->SetDepthStencilSurface(TheTextureManager->ShadowMapDepthSurface[i]);
@@ -696,7 +711,9 @@ void ShadowManager::RenderShadowExteriorMaps(ffi::ShadowsExteriorStruct* Shadows
 		Device->SetViewport(&ShadowMapViewPort[i]);
 
 		ShadowMap->ShadowViewProj = GetCascadeViewProj((ShadowMapTypeEnum)i, ShadowsExteriors, i == ShadowMapTypeEnum::MapOrtho ? ViewOrtho : ViewSun); // calculating the size of the shadow cascade
-		ShadowMap->ShadowCameraToLight[i] = TheRenderManager->InvViewProjMatrix * ShadowMap->ShadowViewProj;
+		D3DXMATRIX CameraToWorld = TheRenderManager->InvViewProjMatrix;
+		if (TheRenderManager->ProjectionData.x) CameraToWorld *= TheRenderManager->worldMatrix;
+		ShadowMap->ShadowCameraToLight[i] = CameraToWorld * ShadowMap->ShadowViewProj;
 		if ((SunDir->z > 0.0f && i <= ShadowMapTypeEnum::MapLod) || i == ShadowMapTypeEnum::MapOrtho) {
 			RenderNormalPass(normalObjects, (ShadowMapTypeEnum) i);
 			RenderAlphaPass(alphaObjects, (ShadowMapTypeEnum)i);
@@ -801,7 +818,9 @@ void ShadowManager::RenderShadowCubeMap(NiPointLight** Lights, int LightIndex, f
 /*
 * Renders the different shadow maps: Near, Far, Ortho.
 */
+#include "ReloadedPass.h"
 bool ShadowManager::RenderShadowMaps() {
+	ReloadedPass Pass(TheRenderManager->device);
 	
 	ffi::ShadowsExteriorStruct* ShadowsExteriors = &TheSettingManager->Config->ShadowsExterior;
 	ffi::ShadowsInteriorStruct* ShadowsInteriors = &TheSettingManager->Config->ShadowsInterior;
@@ -856,6 +875,10 @@ bool ShadowManager::RenderShadowMaps() {
 		At.x = PlayerNode->m_worldTransform.pos.x - TheRenderManager->CameraPosition.x;
 		At.y = PlayerNode->m_worldTransform.pos.y - TheRenderManager->CameraPosition.y;
 		At.z = PlayerNode->m_worldTransform.pos.z - TheRenderManager->CameraPosition.z;
+		if (TheRenderManager->ProjectionData.x) {
+			const D3DXVECTOR4& Offset = TheRenderManager->FocusOffset;
+			At = D3DXVECTOR3(Offset.x, Offset.y, Offset.z);
+		}
 
 		CurrentVertex = ShadowMapVertex;
 		CurrentPixel = ShadowMapPixel;
@@ -1000,10 +1023,11 @@ bool ShadowManager::SetupGeometryRender(NiGeometry* Geo){
 //	gen = true;
 	if (!Geo->geomData->BuffData) {
 		//TheRenderManager->BatchRenderShape(Geo);
+#ifndef NEWVEGAS
 		if((Geo->geomData->DataFlags & NiGeometryData::Consistency::CONSISTENCY_MASK) == NiGeometryData::Consistency::VOLATILE  ) {
-//			gen = false;
 			return false;
 		}
+#endif
 //		TheRenderManager->unsharedGeometryGroup->AddObject(Geo->geomData, nullptr, nullptr);  //TODO Oblivion only for now. Find new vegas?
 //		for(int i = 0; i < Geo->geomData->BuffData->StreamCount; i++){
 //			TheRenderManager->unsharedGeometryGroup->CreateChip(Geo->geomData->BuffData, i);

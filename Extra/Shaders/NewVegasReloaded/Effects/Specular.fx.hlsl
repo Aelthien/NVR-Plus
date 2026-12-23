@@ -4,16 +4,13 @@ float4x4 TESR_ProjectionTransform;
 float4x4 TESR_InvProjectionTransform;
 float4 TESR_ReciprocalResolution;
 float4 TESR_SpecularData;					// x: strength, y:blurMultiplier, z:glossiness, w:drawDistance
-float4 TESR_CameraData;  					// x: nearZ, y: farZ, z: aspect ratio, w: fov
 float4 TESR_ScreenSpaceLightDir;
 
 sampler2D TESR_RenderedBuffer : register(s0) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
 sampler2D TESR_DepthBuffer : register(s1) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
 sampler2D TESR_SourceBuffer : register(s2) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
 
-static const float nearZ = TESR_CameraData.x;
-static const float farZ = TESR_CameraData.y;
-static const float Q = farZ/(farZ - nearZ);
+#include "../Includes/Depth.hlsl"
 
 static const float Strength = TESR_SpecularData.x;
 static const float BlurRadius = TESR_SpecularData.y;
@@ -74,22 +71,6 @@ VSOUT FrameVS(VSIN IN)
 	return OUT;
 }
  
-float readDepth(in float2 coord : TEXCOORD0)
-{
-	float Depth = tex2D(TESR_DepthBuffer, coord).x;;
-    float ViewZ = (-nearZ *Q) / (Depth - Q);
-	return ViewZ;
-}
-
-float3 reconstructPosition(float2 uv)
-{
-	float4 screenpos = float4(uv * 2.0 - 1.0f, tex2D(TESR_DepthBuffer, uv).x, 1.0f);
-	screenpos.y = -screenpos.y;
-	float4 viewpos = mul(screenpos, TESR_InvProjectionTransform);
-	viewpos.xyz /= viewpos.w;
-	return viewpos.xyz;
-}
-
 float3 GetNormal( float2 uv)
 {
 	// improved normal reconstruction algorithm from 
@@ -155,17 +136,17 @@ float4 specularHighlight( VSOUT IN) : COLOR0
 {
 	float2 coord = IN.UVCoord;
 	float3 origin = reconstructPosition(coord);
-	if (origin.z > DrawDistance) return 0.0;
+	if (focusDistance(origin.z) > DrawDistance) return 0.0;
 
 	//reorient our sample kernel along the origin's normal
 	float3 normal = GetNormal(IN.UVCoord);
-	float3 viewRay = normalize(origin);
+	float3 viewRay = TESR_ProjectionData.x ? float3(0, 0, 1) : normalize(origin);
 	float3 reflection = reflect(TESR_ScreenSpaceLightDir.xyz, normal);
 
 	// float diffuse = dot(normal, TESR_ScreenSpaceLightDir.xyz);
 	float specular = pow(dot(viewRay, reflection), Glossiness) * Glossiness * Glossiness;
 	
-	specular = lerp(specular, 0.0, origin.z/DrawDistance);
+	specular = lerp(specular, 0.0, focusDistance(origin.z)/DrawDistance);
 
 	// return diffuse;
 	return specular.xxxx;
@@ -181,7 +162,7 @@ float4 BlurPS(VSOUT IN, uniform float2 OffsetMask) : COLOR0
 	color1.r = color1.r * WeightSum;
 
 	float depth1 = readDepth(IN.UVCoord);
-	clip(DrawDistance - depth1); //don't process pixels further away than effect fade distance
+	clip(DrawDistance - focusDistance(depth1)); //don't process pixels further away than effect fade distance
 
 	int i = 0;
     for (i = 0; i < cKernelSize; i++)

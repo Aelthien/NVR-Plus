@@ -44,7 +44,7 @@ void CameraManager::SetSceneGraph() {
 	SettingsMainStruct::CameraModeStruct* CameraMode = &TheSettingManager->Config->CameraMode;
 	float FoV = CameraMode->FoV;
 	
-	if (CameraMode->Enabled) {
+	if (CameraMode->Enabled && WorldSceneGraph->camera && !WorldSceneGraph->camera->Frustum.Ortho) {
 		WorldSceneGraph->SetNearDistance(2.5f);
 		if (FoV != WorldSceneGraph->cameraFOV && !Player->IsAiming() && InterfaceManager->IsActive(Menu::MenuType::kMenuType_None)) {
 			WorldSceneGraph->UpdateParticleShaderFoV(FoV);

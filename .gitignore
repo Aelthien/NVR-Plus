@@ -7,3 +7,4 @@ packages
 /build/*
 Configurator/target
 .worktrees/
+/graphify-out

@@ -23,10 +23,8 @@ sampler2D TESR_SnowNormSampler : register(s5) < string ResourceName = "Precipita
 
 static const float2 OffsetMaskH = float2(1.0f, 0.0f);
 static const float2 OffsetMaskV = float2(0.0f, 1.0f);
-static const float nearZ = TESR_ProjectionTransform._43 / TESR_ProjectionTransform._33;
-static const float farZ = (TESR_ProjectionTransform._33 * nearZ) / (TESR_ProjectionTransform._33 - 1.0f);
-static const float Zmul = nearZ * farZ;
-static const float Zdiff = farZ - nearZ;
+#define TESR_WORLD_RAYS
+#include "../Includes/Depth.hlsl"
 static const int cKernelSize = 24;
 static const float BIAS = 0.02f;
 
@@ -106,30 +104,9 @@ VSOUT FrameVS(VSIN IN)
 	return OUT;
 }
 
-float readDepth(in float2 coord : TEXCOORD0)
-{
-	float posZ = tex2D(TESR_DepthBuffer, coord).x;
-	posZ = Zmul / ((posZ * Zdiff) - farZ);
-	return posZ;
-}
-
-float readDepth01(in float2 coord : TEXCOORD0)
-{
-	float posZ = tex2D(TESR_DepthBuffer, coord).x;
-	return (2.0f * nearZ) / (nearZ + farZ - posZ * (farZ - nearZ));
-}
-
-float3 toWorld(float2 tex)
-{
-    float3 v = float3(TESR_ViewTransform[0][2], TESR_ViewTransform[1][2], TESR_ViewTransform[2][2]);
-    v += (1 / TESR_ProjectionTransform[0][0] * (2 * tex.x - 1)).xxx * float3(TESR_ViewTransform[0][0], TESR_ViewTransform[1][0], TESR_ViewTransform[2][0]);
-    v += (-1 / TESR_ProjectionTransform[1][1] * (2 * tex.y - 1)).xxx * float3(TESR_ViewTransform[0][1], TESR_ViewTransform[1][1], TESR_ViewTransform[2][1]);
-    return v;
-}
-
 float3 getPosition(in float2 tex, in float depth)
 {
-	return (TESR_CameraPosition.xyz + toWorld(tex) * depth);
+	return (TESR_CameraPosition.xyz + toWorld(tex, depth));
 }
 
 float Lookup(float4 ShadowPos, float2 OffSet) {
@@ -223,10 +200,10 @@ float4 BlurNormals(VSOUT IN, uniform float2 OffsetMask) : COLOR0
 float4 Snow( VSOUT IN ) : COLOR0
 {
 	float3 color = tex2D(TESR_SourceBuffer, IN.UVCoord).rgb;
-	float3 world = toWorld(IN.UVCoord);
+	float3 world = rayDirection(IN.UVCoord);
 	
 	float depth = readDepth(IN.UVCoord);
-	float3 camera_vector = world * depth;
+	float3 camera_vector = toWorld(IN.UVCoord, depth);
 	float4 world_pos = float4(TESR_CameraPosition.xyz + camera_vector, 1.0f);
 	float4 pos = mul(world_pos, TESR_WorldViewProjectionTransform);
 	float4 ortho_pos = mul(pos, TESR_ShadowCameraToLightTransformOrtho);	

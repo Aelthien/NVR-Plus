@@ -36,8 +36,6 @@ void AttachHooks() {
 	DetourTransactionCommit();
 	
 	
-	SafeWrite8(0x00BE1690,	sizeof(NiD3DVertexShaderEx));
-	SafeWrite8(0x00BE1DFB,	sizeof(NiD3DPixelShaderEx));
 	SafeWrite8(0x00466877,	sizeof(TESRegionEx));
 	SafeWrite8(0x004F1107,	sizeof(TESRegionEx));
 	SafeWrite32(0x00E7624D, sizeof(RenderManager));
@@ -73,7 +71,7 @@ void AttachHooks() {
 		SafeWriteCall(Jumpers::MultiBoundWaterHeight::Fix2, (UInt32)MultiBoundWaterHeightFix);
 	//}
 
-	if (TheSettingManager->Config->Main.ReplaceIntro) SafeWriteJump(Jumpers::SetTileShaderConstants::Hook, (UInt32)SetTileShaderConstantsHook);
+	if (TheSettingManager->Config->Main.ReplaceIntroAndMainMenuBackgroundVideos) SafeWriteJump(Jumpers::SetTileShaderConstants::Hook, (UInt32)SetTileShaderConstantsHook);
 	
 	if (TheSettingManager->Config->Main.RemovePrecipitations) {
 		SafeWriteJump(0x0063AFC4, 0x0063AFD8);

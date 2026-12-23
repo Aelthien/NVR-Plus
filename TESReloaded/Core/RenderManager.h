@@ -20,6 +20,11 @@ public:
 	D3DXMATRIX			InvViewMatrix;
 	D3DXMATRIX			ViewMatrix;
 	D3DXVECTOR4			CameraData;
+	D3DXVECTOR4			ProjectionData;
+	D3DXVECTOR4			FocusOffset;
+	static D3DXVECTOR4	ClassicFocus;
+	static DWORD		ClassicUpdated;
+	static bool			InReloadedPass;
 	D3DXVECTOR4			FOVData;
 	D3DXVECTOR4			CameraForward;
 	D3DXVECTOR4			CameraPosition;

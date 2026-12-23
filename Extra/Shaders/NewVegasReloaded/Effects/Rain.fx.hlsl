@@ -15,10 +15,8 @@ sampler2D TESR_DepthBuffer : register(s1) = sampler_state { ADDRESSU = CLAMP; AD
 sampler2D TESR_OrthoMapBuffer : register(s2) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
 
 static const float PI = 3.14159265;
-static const float nearZ = TESR_ProjectionTransform._43 / TESR_ProjectionTransform._33;
-static const float farZ = (TESR_ProjectionTransform._33 * nearZ) / (TESR_ProjectionTransform._33 - 1.0f);
-static const float Zmul = nearZ * farZ;
-static const float rangeZ = farZ - nearZ;
+#define TESR_WORLD_RAYS
+#include "../Includes/Depth.hlsl"
 static const float timetick = TESR_GameTime.z;
 static const float hscale = 0.025f;
 static const float3x3 p = float3x3(30.323122,30.323122,30.323122,30.323122,30.323122,30.323122,30.323122,30.323122,30.323122);
@@ -43,21 +41,6 @@ VSOUT FrameVS(VSIN IN)
 	OUT.vertPos = IN.vertPos;
 	OUT.UVCoord = IN.UVCoord;
 	return OUT;
-}
-
-float3 toWorld(float2 tex)
-{
-    float3 v = float3(TESR_ViewTransform[0][2], TESR_ViewTransform[1][2], TESR_ViewTransform[2][2]);
-    v += (1 / TESR_ProjectionTransform[0][0] * (2 * tex.x - 1)).xxx * float3(TESR_ViewTransform[0][0], TESR_ViewTransform[1][0], TESR_ViewTransform[2][0]);
-    v += (-1 / TESR_ProjectionTransform[1][1] * (2 * tex.y - 1)).xxx * float3(TESR_ViewTransform[0][1], TESR_ViewTransform[1][1], TESR_ViewTransform[2][1]);
-    return v;
-}
-
-float readDepth(in float2 coord : TEXCOORD0)
-{
-	float posZ = tex2D(TESR_DepthBuffer, coord).x;
-	posZ = Zmul / ((posZ * rangeZ) - farZ);
-	return posZ;
 }
 
 float2 cylindrical(float3 world)
@@ -90,10 +73,10 @@ float GetOrtho(float4 OrthoPos) {
 float4 Rain( VSOUT IN ) : COLOR0
 {
 	float4 color = tex2D(TESR_RenderedBuffer, IN.UVCoord);
-	float3 world = toWorld(IN.UVCoord);
+	float3 world = rayDirection(IN.UVCoord);
 	
 	float depth = readDepth(IN.UVCoord);
-	float3 camera_vector = world * depth;
+	float3 camera_vector = toWorld(IN.UVCoord, depth);
 	float4 world_pos = float4(TESR_CameraPosition.xyz + camera_vector, 1.0f);
 	float4 pos = mul(world_pos, TESR_WorldViewProjectionTransform);
 	float4 ortho_pos = mul(pos, TESR_ShadowCameraToLightTransformOrtho);	
@@ -103,7 +86,7 @@ float4 Rain( VSOUT IN ) : COLOR0
 		float stepdepth = (depth - nearZ) / 10.0f;
 		[unroll]
 		for (int i = 1; i <= 10; i++) {
-			float3 camera_vectorS = world * (depth - stepdepth * i);
+			float3 camera_vectorS = toWorld(IN.UVCoord, depth - stepdepth * i);
 			float4 world_posS = float4(TESR_CameraPosition.xyz + camera_vectorS, 1.0f);
 			float4 posS = mul(world_posS, TESR_WorldViewProjectionTransform);
 			float4 ortho_posS = mul(posS, TESR_ShadowCameraToLightTransformOrtho);
@@ -126,7 +109,7 @@ float4 Rain( VSOUT IN ) : COLOR0
 	float edge;
 	float sn = 0.0f;
 	int l = TESR_RainData.x * RainLayers;
-	float2 uv = cylindrical(world);
+	float2 uv = cylindrical(world + rayOffset(IN.UVCoord) / max(TESR_ProjectionData.w, 1));
 	
 	for (int i = 3; i < l; i++) {
 		q = uv * (1.0f + i * DEPTH);
