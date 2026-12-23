@@ -11,11 +11,11 @@ namespace {
 		const float real = reinterpret_cast<float (__thiscall*)(void*)>(calendarHour)(calendar);
 		const DWORD now = GetTickCount();
 		static DWORD checked = 0;
-		static bool loaded = false, enabled = true;
+		static bool loaded = false, enabled = false;
 		static unsigned seconds = 60;
 		if (!loaded || now - checked >= 1000) {
 			const char* path = ".\\Data\\NVSE\\Plugins\\ClassicDayNight.ini";
-			enabled = GetPrivateProfileIntA("DayNightTest", "Enabled", 1, path) != 0;
+			enabled = GetPrivateProfileIntA("DayNightTest", "Enabled", 0, path) != 0;
 			seconds = GetPrivateProfileIntA("DayNightTest", "CycleSeconds", 60, path);
 			if (seconds < 10 || seconds > 3600) seconds = 60;
 			checked = now;
