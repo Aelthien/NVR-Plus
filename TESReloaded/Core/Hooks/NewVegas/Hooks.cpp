@@ -1,6 +1,61 @@
 #include "Hooks.h"
+#include "DayNightClock.h"
+
+namespace {
+	DayNightClock preview;
+	constexpr UInt32 calendarHour = 0x00867DA0;
+
+	// Only the calendar read in Sky::Update gets a preview hour. AI, scripts and saves
+	// keep using the unmodified calendar and the normal time scale.
+	float __fastcall PreviewSkyHour(void* calendar, void*) {
+		const float real = reinterpret_cast<float (__thiscall*)(void*)>(calendarHour)(calendar);
+		const DWORD now = GetTickCount();
+		static DWORD checked = 0;
+		static bool loaded = false, enabled = true;
+		static unsigned seconds = 60;
+		if (!loaded || now - checked >= 1000) {
+			const char* path = ".\\Data\\NVSE\\Plugins\\ClassicDayNight.ini";
+			enabled = GetPrivateProfileIntA("DayNightTest", "Enabled", 1, path) != 0;
+			seconds = GetPrivateProfileIntA("DayNightTest", "CycleSeconds", 60, path);
+			if (seconds < 10 || seconds > 3600) seconds = 60;
+			checked = now;
+			loaded = true;
+		}
+		const bool paused = !InterfaceManager || !InterfaceManager->IsActive(Menu::MenuType::kMenuType_None);
+		const bool outdoors = Player && Player->GetWorldSpace();
+		const bool classic = RenderManager::ClassicUpdated && now - RenderManager::ClassicUpdated <= 250;
+		const bool wasActive = preview.active;
+		float hour = preview.Tick(now, real, enabled && outdoors && (classic || (paused && wasActive)), paused, seconds);
+		if (preview.active != wasActive)
+			Logger::Log("Classic day/night preview %s at %.2f, %u seconds per day", preview.active ? "started" : "stopped", hour, seconds);
+		return hour;
+	}
+
+	void InstallSkyPreview() {
+		// New Vegas 1.4.0.525. Require one direct call to Calendar::GetHour in the
+		// opening part of Sky::Update. Leave replaced or ambiguous calls alone.
+		UInt32 call = 0;
+		for (UInt32 addr = 0x0063AC70; addr < 0x0063AD10; ++addr) {
+			if (*reinterpret_cast<const UInt8*>(addr) != 0xE8) continue;
+			UInt32 displacement;
+			memcpy(&displacement, reinterpret_cast<const void*>(addr + 1), sizeof(displacement));
+			if (addr + 5 + displacement != calendarHour) continue;
+			if (call) { call = 0; break; }
+			call = addr;
+		}
+		if (!call) {
+			Logger::Log("Classic day/night preview unavailable: Sky calendar call did not match");
+			return;
+		}
+		SafeWriteCall(call, reinterpret_cast<UInt32>(PreviewSkyHour));
+		Logger::Log("Classic day/night preview installed at %08X", call);
+	}
+}
+
+bool ClassicDayNightActive() { return preview.active; }
 
 void AttachHooks() {
+	InstallSkyPreview();
 	
 	ffi::MainStruct* SettingsMain = &TheSettingManager->Config->Main;
 

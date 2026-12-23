@@ -23,6 +23,7 @@ public:
 	D3DXVECTOR4			ProjectionData;
 	D3DXVECTOR4			FocusOffset;
 	static D3DXVECTOR4	ClassicFocus;
+	static D3DXVECTOR4 ClassicDepth;
 	static DWORD		ClassicUpdated;
 	static bool			InReloadedPass;
 	D3DXVECTOR4			FOVData;

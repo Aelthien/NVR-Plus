@@ -47,6 +47,7 @@ if "%PROJECT%" == "NewVegasReloaded" (
 
 @REM Copy config
 xcopy "Extra\%PROJECT%.dll.config" "build\%PROJECT%\%FOLDER%\Plugins\" /y /d
+if /i "%PROJECT%"=="NewVegasReloaded" xcopy "Extra\ClassicDayNight.ini" "build\%PROJECT%\%FOLDER%\Plugins\" /y /d
 
 @REM Copy Shaders
 robocopy /mir .\Extra\Shaders\%PROJECT%\ .\build\%PROJECT%\Shaders\%PROJECT%\

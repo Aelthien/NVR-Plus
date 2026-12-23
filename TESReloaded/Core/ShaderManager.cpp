@@ -1,4 +1,8 @@
 
+#ifdef NEWVEGAS
+#include "Hooks/NewVegas/Hooks.h"
+#endif
+
 ShaderProgram::ShaderProgram() {
 
 	FloatShaderValues = NULL;
@@ -34,6 +38,8 @@ void ShaderProgram::SetConstantTableValue(LPCSTR Name, UInt32 Index) {
 		FloatShaderValues[Index].Value = &TheShaderManager->ShaderConst.Skin.SkinColor;
 	else if (!strcmp(Name, "TESR_ShadowData"))
 		FloatShaderValues[Index].Value = &TheShaderManager->ShaderConst.Shadow.Data;
+	else if (!strcmp(Name, "TESR_ShadowDirection"))
+		FloatShaderValues[Index].Value = &TheShaderManager->ShaderConst.ShadowMap.Direction;
 	else if (!strcmp(Name, "TESR_ShadowRadius")) {
 		FloatShaderValues[Index].Value = &TheShaderManager->ShaderConst.ShadowMap.ShadowMapRadius;
 	}
@@ -97,7 +103,9 @@ void ShaderProgram::SetConstantTableValue(LPCSTR Name, UInt32 Index) {
 		FloatShaderValues[Index].Value = &TheRenderManager->CameraForward;
 	else if (!strcmp(Name, "TESR_DepthConstants"))
 		FloatShaderValues[Index].Value = &TheRenderManager->DepthConstants;
-	else if (!strcmp(Name, "TESR_FocusOffset"))
+	else if (!strcmp(Name, "TESR_ClassicDepth"))
+        FloatShaderValues[Index].Value = &RenderManager::ClassicDepth;
+    else if (!strcmp(Name, "TESR_FocusOffset"))
 		FloatShaderValues[Index].Value = &TheRenderManager->FocusOffset;
 	else if (!strcmp(Name, "TESR_ProjectionData"))
 		FloatShaderValues[Index].Value = &TheRenderManager->ProjectionData;
@@ -681,6 +689,42 @@ void EffectRecord::SwitchEffect(){
 /**
 * Renders the given effect shader.
 */
+// Sample the intermediate mask once, before the combine pass. No image is saved.
+static void CheckShadowMask(IDirect3DDevice9* device, IDirect3DSurface9* surface) {
+	D3DSURFACE_DESC desc = {};
+	surface->GetDesc(&desc);
+	IDirect3DSurface9* copy = nullptr;
+	HRESULT hr = device->CreateOffscreenPlainSurface(desc.Width, desc.Height, desc.Format, D3DPOOL_SYSTEMMEM, &copy, nullptr);
+	if (SUCCEEDED(hr)) hr = device->GetRenderTargetData(surface, copy);
+	D3DLOCKED_RECT lock = {};
+	if (SUCCEEDED(hr)) hr = copy->LockRect(&lock, nullptr, D3DLOCK_READONLY);
+	if (SUCCEEDED(hr)) {
+		unsigned dark = 0, map = 0, samples = 0;
+		int lo = 255, hi = 0, center = 0, mapMin = 255, mapMax = 0;
+		for (UINT y = 0; y < desc.Height; y += 4) {
+			const BYTE* row = (const BYTE*)lock.pBits + y * lock.Pitch;
+			for (UINT x = 0; x < desc.Width; x += 4) {
+				const BYTE* pixel = row + x * 4;
+				if (x == (desc.Width / 2 & ~3u) && y == (desc.Height / 2 & ~3u)) center = pixel[1];
+                if (pixel[3] < mapMin) mapMin = pixel[3];
+                if (pixel[3] > mapMax) mapMax = pixel[3];
+                if (pixel[2] < 250) ++dark;
+				if (pixel[0] < 250) ++map;
+				if (pixel[1] < lo) lo = pixel[1];
+				if (pixel[1] > hi) hi = pixel[1];
+				++samples;
+			}
+		}
+		Logger::Log("Classic GPU shadow mask: %u/%u shaded, %u map hits, scene depth %d..%d /255", dark, samples, map, lo, hi);
+		Logger::Log("Classic near map depth %d..%d /255", mapMin, mapMax);
+        const auto& d = RenderManager::ClassicDepth;
+        Logger::Log("Classic world projection: source %.0f (0 default, 1 matrix, 2 reversed fallback) scale %.5f bias %.5f expected focus %.4f raw center %.4f corrected %.4f",
+            d.w, d.x, d.y, d.z, center / 255.f, center / 255.f * d.x + d.y);
+        copy->UnlockRect();
+	} else Logger::Log("Classic GPU mask readback failed %08X", hr);
+	if (copy) copy->Release();
+}
+
 void EffectRecord::Render(IDirect3DDevice9* Device, IDirect3DSurface9* RenderTarget, IDirect3DSurface9* RenderedSurface, bool ClearRenderTarget) {
 
 	UINT Passes;
@@ -689,9 +733,37 @@ void EffectRecord::Render(IDirect3DDevice9* Device, IDirect3DSurface9* RenderTar
 	for (UINT p = 0; p < Passes; p++) {
 		if (ClearRenderTarget) Device->Clear(0L, NULL, D3DCLEAR_TARGET, D3DCOLOR_ARGB(0, 0, 0, 0), 1.0f, 0L);
 		Effect->BeginPass(p);
-		Device->DrawPrimitive(D3DPT_TRIANGLESTRIP, 0, 2);
+		const bool shadows = this == TheShaderManager->ShadowsExteriorsEffect && TheRenderManager->ProjectionData.x;
+		if (shadows) {
+			// Rebind after BeginPass, which may have changed the device behind the engine texture cache.
+			for (UInt32 i = 0; i < TextureShaderValuesCount; ++i) {
+				auto& value = TextureShaderValues[i];
+				if (value.Texture) Device->SetTexture(value.RegisterIndex, value.Texture->Texture);
+			}
+		}
+		HRESULT draw = Device->DrawPrimitive(D3DPT_TRIANGLESTRIP, 0, 2);
 		Effect->EndPass();
-		Device->StretchRect(RenderTarget, NULL, RenderedSurface, NULL, D3DTEXF_NONE);
+		HRESULT copy = Device->StretchRect(RenderTarget, NULL, RenderedSurface, NULL, D3DTEXF_NONE);
+		static unsigned frames = 0;
+		bool sample = shadows && p == 0 && frames++ == 90;
+#ifdef NEWVEGAS
+		// Limit synchronous readbacks to one per six-hour interval during the first cycle.
+		static unsigned sampled = 0;
+		if (shadows && p == 0 && frames > 90 && ClassicDayNightActive()) {
+			const float hour = TheShaderManager->ShaderConst.GameTime.y;
+			if (hour >= 0 && hour < 24) {
+				const unsigned bit = 1u << ((unsigned)((hour + 3) / 6) % 4);
+				if (!(sampled & bit)) sample = true;
+				sampled |= bit;
+			}
+		}
+#endif
+		if (sample) {
+			auto& values = TheShaderManager->ShaderConst;
+			Logger::Log("Classic shadow pass: hour %.2f sun Z %.3f draw %08X copy %08X water %.1f", values.GameTime.y,
+				values.ShadowMap.Direction.z, draw, copy, values.Water.waterSettings.x);
+			if (SUCCEEDED(draw) && SUCCEEDED(copy)) CheckShadowMask(Device, RenderedSurface);
+		}
 	}
 	Effect->End();
 }
@@ -844,6 +916,9 @@ void ShaderManager::UpdateConstants() {
 
 	TimeGlobals* GameTimeGlobals = TimeGlobals::Get();
 	float GameHour = GameTimeGlobals->GameHour->data;
+#ifdef NEWVEGAS
+	if (ClassicDayNightActive() && currentWorldSpace) GameHour = WorldSky->gameHour;
+#endif
 	float DaysPassed = GameTimeGlobals->GameDaysPassed ? GameTimeGlobals->GameDaysPassed->data : 1.0f;
 
 	float SunriseStart = WorldSky->GetSunriseBegin();
@@ -857,7 +932,7 @@ void ShaderManager::UpdateConstants() {
 	TheRenderManager->UpdateSceneCameraData();
 #endif
 
-	ShaderConst.GameTime.x = TimeGlobals::GetGameTime(); //time in milliseconds
+	ShaderConst.GameTime.x = GameHour * 60.0f * 60.0f; // seconds since midnight
 	ShaderConst.GameTime.y = GameHour; //time in hours
 	ShaderConst.GameTime.z = (float)TheFrameRateManager->Time;
 
@@ -1995,6 +2070,12 @@ void ShaderManager::RenderEffects(IDirect3DSurface9* RenderTarget) {
 	}
 	if (ShadowsExteriorsEffect->Enabled && currentWorldSpace) {
 		Device->StretchRect(RenderTarget, NULL, SourceSurface, NULL, D3DTEXF_NONE);
+		static unsigned orthoFrames = 0;
+		if (TheRenderManager->ProjectionData.x && orthoFrames++ == 60) {
+			Logger::Log("Classic shadow effect: mode %.0f, darkness %.2f, fade %.2f, near/far %.1f %.1f, first radius %.1f",
+				ShaderConst.Shadow.Data.w, ShaderConst.Shadow.Data.y, ShaderConst.ShadowFade.x,
+				TheRenderManager->CameraData.x, TheRenderManager->CameraData.y, ShaderConst.ShadowMap.ShadowMapRadius.x);
+		}
 		ShadowsExteriorsEffect->SetCT();
 		ShadowsExteriorsEffect->Render(Device, RenderTarget, RenderedSurface, false);
 	}

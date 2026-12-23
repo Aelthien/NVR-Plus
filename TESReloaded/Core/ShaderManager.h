@@ -19,6 +19,7 @@ struct ShaderConstants {
 		D3DXVECTOR4		ShadowLightPosition[4];
 		D3DXVECTOR4		ShadowCubeMapBlend;
 		D3DXVECTOR4		ShadowMapRadius;
+		D3DXVECTOR4		Direction;
 	};
 	struct OcclusionMapStruct {
 		D3DXMATRIX		OcclusionWorldViewProj;

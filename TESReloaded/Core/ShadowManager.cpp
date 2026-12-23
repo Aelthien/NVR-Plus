@@ -189,7 +189,7 @@ TESObjectREFR* ShadowManager::GetRef(TESObjectREFR* Ref, ffi::ShadowFormsStruct*
 }
 
 void ShadowManager::SelectGeometry(NiGeometry* Geo, bool IsFaceGen) {
-	if (!Geo->shader  || !Geo->shader->ShaderDeclaration) return;
+	if (!Geo->geomData || !Geo->shader || !Geo->shader->ShaderDeclaration) return;
 
 	UInt32 visibility = ShadowMapVisibility::None;
 	if (InFrustum(ShadowMapTypeEnum::MapNear, Geo)) visibility = ShadowMapVisibility::Near;
@@ -198,7 +198,7 @@ void ShadowManager::SelectGeometry(NiGeometry* Geo, bool IsFaceGen) {
 	else if (InFrustum(ShadowMapTypeEnum::MapLod, Geo)) visibility = ShadowMapVisibility::Lod;
 	if (InFrustum(ShadowMapTypeEnum::MapOrtho, Geo)) visibility |= ShadowMapVisibility::Ortho;
 	if(visibility == ShadowMapVisibility::None) return;
-	visibility |= ShadowMapVisibility::FaceGenQuirk;
+	if (IsFaceGen) visibility |= ShadowMapVisibility::FaceGenQuirk;
 
 	BSShaderProperty* ShaderProperty = (BSShaderProperty*)Geo->GetProperty(NiProperty::PropertyType::kType_Shade);
 	bool haveLightingProperty = ShaderProperty && ShaderProperty->IsLightingProperty();
@@ -213,9 +213,9 @@ void ShadowManager::SelectGeometry(NiGeometry* Geo, bool IsFaceGen) {
 	bool alphaObject = false;
 	if (AlphaEnabled) {
 		NiAlphaProperty* AProp = (NiAlphaProperty*)Geo->GetProperty(NiProperty::PropertyType::kType_Alpha);
-		if (AProp->flags & NiAlphaProperty::AlphaFlags::ALPHA_BLEND_MASK || AProp->flags & NiAlphaProperty::AlphaFlags::TEST_ENABLE_MASK) alphaObject = true;
+		if (AProp && (AProp->flags & (NiAlphaProperty::AlphaFlags::ALPHA_BLEND_MASK | NiAlphaProperty::AlphaFlags::TEST_ENABLE_MASK))) alphaObject = true;
 	}
-	if(Geo->skinInstance && !Geo->geomData->BuffData  && Geo->skinInstance->SkinPartition->Partitions[0].BuffData) {
+	if(Geo->skinInstance && !Geo->geomData->BuffData && Geo->skinInstance->SkinPartition && Geo->skinInstance->SkinPartition->Partitions && Geo->skinInstance->SkinPartition->Partitions[0].BuffData) {
 		if (!materialText) return;
 		if (alphaObject) skinnedAlphaObjects.push_back(std::make_tuple(Geo, visibility));
 		else skinnedObjects.push_back(std::make_tuple(Geo, visibility));
@@ -541,6 +541,7 @@ void CreateViewFrom(D3DXMATRIX* View, D3DXVECTOR3* At, D3DXVECTOR4* Dir, float F
 	Eye.z = At->z - FarPlane * Dir->z * -1;
 
 	// calculating the projection matrix for point of view of the light
+	if (fabsf(Dir->x) + fabsf(Dir->y) < 0.001f) Up = D3DXVECTOR3(0, 1, 0);
 	D3DXMatrixLookAtRH(View, &Eye, At, &Up);
 
 }
@@ -638,7 +639,19 @@ void ShadowManager::RenderShadowExteriorMaps(ffi::ShadowsExteriorStruct* Shadows
 	D3DXVECTOR3 Up = D3DXVECTOR3(0.0f, 0.0f, 1.0f);
 	D3DXMATRIX ViewSun, ViewOrtho;
 	D3DXVECTOR4 OrthoDir = D3DXVECTOR4(0.05f, 0.05f, 1.0f, 0.0f);
-	D3DXVECTOR4* SunDir = &TheShaderManager->ShaderConst.SunDir;
+	D3DXVECTOR4 shadowSun = TheShaderManager->ShaderConst.SunDir;
+#ifdef NEWVEGAS
+	// Match the scene light at draw time without changing the game lighting.
+	if (TheRenderManager->ProjectionData.x && Tes->directionalLight) {
+		const auto& d = Tes->directionalLight->direction;
+		if (d.z < -0.001f) {
+			shadowSun = D3DXVECTOR4(-d.x, -d.y, -d.z, 0);
+			D3DXVec4Normalize(&shadowSun, &shadowSun);
+		}
+	}
+#endif
+	TheShaderManager->ShaderConst.ShadowMap.Direction = shadowSun;
+	D3DXVECTOR4* SunDir = &shadowSun;
 	CreateViewFrom(&ViewSun, At, SunDir, FarPlane);
 	CreateViewFrom(&ViewOrtho, At, &OrthoDir, FarPlane);
 	AlphaEnabled = TheSettingManager->Config->ShadowsForm.Alpha;
@@ -686,10 +699,20 @@ void ShadowManager::RenderShadowExteriorMaps(ffi::ShadowsExteriorStruct* Shadows
 	RenderState->SetRenderState(D3DRS_ZWRITEENABLE, D3DZB_TRUE, RenderStateArgs);
 	RenderState->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE, RenderStateArgs);
 	RenderState->SetRenderState(D3DRS_ALPHABLENDENABLE, 0, RenderStateArgs);
-	//	RenderState->SetRenderState(D3DRS_ZFUNC, D3DCMP_ALWAYS, RenderStateArgs);
+	RenderState->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL, RenderStateArgs);
+	RenderState->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE, RenderStateArgs);
+	RenderState->SetRenderState(D3DRS_COLORWRITEENABLE, 0xf, RenderStateArgs);
 
 	RenderState->SetVertexShader(ShadowMapVertex->ShaderHandle, false);
 	RenderState->SetPixelShader(ShadowMapPixel->ShaderHandle, false);
+	// Our private depth surfaces clear to 1 and use forward light projections even
+	// when a world renderer overrides the engine's depth comparison.
+	DWORD previousCompare = D3DCMP_LESSEQUAL;
+	const bool classic = TheRenderManager->ProjectionData.x != 0;
+	if (classic) {
+		Device->GetRenderState(D3DRS_ZFUNC, &previousCompare);
+		Device->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+	}
 	Device->BeginScene();
 
 	for (UInt32 i = ShadowMapTypeEnum::MapNear; i <= ShadowMapTypeEnum::MapOrtho; i++) {
@@ -701,19 +724,31 @@ void ShadowManager::RenderShadowExteriorMaps(ffi::ShadowsExteriorStruct* Shadows
 			BillboardRight = { ViewSun._11, ViewSun._21, ViewSun._31, 0.0f };
 			BillboardUp = { ViewSun._12, ViewSun._22, ViewSun._32, 0.0f };
 		}
-		if (ShadowsExteriors->BlurShadowMaps || i == MapOrtho) {
-			Device->SetRenderTarget(0, TheTextureManager->ShadowMapSurface[i]);
-		}
-		else{
-			Device->SetRenderTarget(0, TheTextureManager->ShadowMapSurfaceBlurred[i]);
-		}
+		// The final texture doubles as the initial target. Blur uses the other surface as scratch.
+		Device->SetRenderTarget(0, i == MapOrtho ? TheTextureManager->ShadowMapSurface[i]
+			: TheTextureManager->ShadowMapSurfaceBlurred[i]);
 		Device->SetDepthStencilSurface(TheTextureManager->ShadowMapDepthSurface[i]);
 		Device->SetViewport(&ShadowMapViewPort[i]);
+		// These depth surfaces are discardable. A clear before switching targets cannot survive the switch.
+		Device->Clear(0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xffffffff, 1.0f, 0);
 
 		ShadowMap->ShadowViewProj = GetCascadeViewProj((ShadowMapTypeEnum)i, ShadowsExteriors, i == ShadowMapTypeEnum::MapOrtho ? ViewOrtho : ViewSun); // calculating the size of the shadow cascade
 		D3DXMATRIX CameraToWorld = TheRenderManager->InvViewProjMatrix;
-		if (TheRenderManager->ProjectionData.x) CameraToWorld *= TheRenderManager->worldMatrix;
+		if (TheRenderManager->ProjectionData.x) {
+			D3DXMATRIX rotation = TheRenderManager->InvViewMatrix;
+			rotation._41 = rotation._42 = rotation._43 = 0;
+			CameraToWorld = TheRenderManager->InvProjMatrix * rotation;
+		}
 		ShadowMap->ShadowCameraToLight[i] = CameraToWorld * ShadowMap->ShadowViewProj;
+		static unsigned orthoFrames = 0;
+		if (i == MapNear && TheRenderManager->ProjectionData.x && orthoFrames++ == 60) {
+			DWORD compare = 0;
+			Device->GetRenderState(D3DRS_ZFUNC, &compare);
+			Logger::Log("Classic light depth comparison: engine %u device %u", previousCompare, compare);
+			Logger::Log("Classic shadow maps: sun %.3f %.3f %.3f, opaque %u, alpha %u, trees %u, skinned %u, focus depth %.1f",
+				SunDir->x, SunDir->y, SunDir->z, normalObjects.size(), alphaObjects.size(), speedtreeObjects.size(),
+				skinnedObjects.size() + skinnedAlphaObjects.size(), TheRenderManager->ProjectionData.w);
+		}
 		if ((SunDir->z > 0.0f && i <= ShadowMapTypeEnum::MapLod) || i == ShadowMapTypeEnum::MapOrtho) {
 			RenderNormalPass(normalObjects, (ShadowMapTypeEnum) i);
 			RenderAlphaPass(alphaObjects, (ShadowMapTypeEnum)i);
@@ -726,6 +761,7 @@ void ShadowManager::RenderShadowExteriorMaps(ffi::ShadowsExteriorStruct* Shadows
 
 
 	Device->EndScene();
+	if (classic) Device->SetRenderState(D3DRS_ZFUNC, previousCompare);
 }
 
 void ShadowManager::RenderShadowCubeMap(NiPointLight** Lights, int LightIndex, ffi::ShadowsInteriorStruct* ShadowsInteriors) {
@@ -854,7 +890,11 @@ bool ShadowManager::RenderShadowMaps() {
 	D3DXVECTOR4* OrthoData = &TheShaderManager->ShaderConst.Shadow.OrthoData;
 	Device->GetDepthStencilSurface(&DepthSurface);
 	Device->GetRenderTarget(0, &RenderSurface);
-	Device->GetViewport(&viewport);	
+	Device->GetViewport(&viewport);
+	DWORD zFunc = 0, alphaTest = 0, colorWrite = 0;
+	Device->GetRenderState(D3DRS_ZFUNC, &zFunc);
+	Device->GetRenderState(D3DRS_ALPHATESTENABLE, &alphaTest);
+	Device->GetRenderState(D3DRS_COLORWRITEENABLE, &colorWrite);
 
 	RenderState->SetRenderState(D3DRS_STENCILENABLE , 0 ,RenderStateArgs);
 	RenderState->SetRenderState(D3DRS_STENCILREF , 0 ,RenderStateArgs);
@@ -887,7 +927,8 @@ bool ShadowManager::RenderShadowMaps() {
 
 		// Render all other shadow maps
 		for (int i = MapNear; i < MapOrtho; i++) {
-			if(ShadowsExteriors->BlurShadowMaps) BlurShadowMap((ShadowMapTypeEnum)i);
+			// Avoid washing out thin casters in the wide Classic cascades.
+			if (ShadowsExteriors->BlurShadowMaps && !TheRenderManager->ProjectionData.x) BlurShadowMap((ShadowMapTypeEnum)i);
 		}
 
 		// Update constants used by shadow shaders: x=quality, y=darkness
@@ -951,6 +992,11 @@ bool ShadowManager::RenderShadowMaps() {
 	Device->SetDepthStencilSurface(DepthSurface);
 	Device->SetRenderTarget(0, RenderSurface);
 	Device->SetViewport(&viewport);
+	RenderState->SetRenderState(D3DRS_ZFUNC, zFunc, RenderStateArgs);
+	RenderState->SetRenderState(D3DRS_ALPHATESTENABLE, alphaTest, RenderStateArgs);
+	RenderState->SetRenderState(D3DRS_COLORWRITEENABLE, colorWrite, RenderStateArgs);
+	if (DepthSurface) DepthSurface->Release();
+	if (RenderSurface) RenderSurface->Release();
 	/*for (int i = MapNear; i < MapLod; i++) {
 		std::string filename = "shadowmap" + std::to_string(i);
 		filename += ".jpg";
@@ -1328,9 +1374,7 @@ void ShadowManager::BlurShadowMap(ShadowMapTypeEnum ShadowMapType) {
     RenderState->SetPixelShader(ShadowMapBlurPixel->ShaderHandle, false);
 	RenderState->SetFVF(FrameFVF, false);
 	Device->SetStreamSource(0, BlurShadowVertex[ShadowMapType], 0, sizeof(FrameVS));
-	RenderState->SetTexture(0, SourceShadowMap);
-	Device->SetRenderTarget(0, TargetShadowMap);
-	
+
 	// Pass map resolution to shader as a constant
 //	ShadowMapBlurPixel->SetCT();
 	D3DXVECTOR4 inverseRes = { ShadowMapInverseResolution[ShadowMapType], ShadowMapInverseResolution[ShadowMapType], 0.0f, 0.0f };
@@ -1343,6 +1387,10 @@ void ShadowManager::BlurShadowMap(ShadowMapTypeEnum ShadowMapType) {
 	};
 
 	for (int i = 0; i < 2; i++) {
+		// Horizontal into scratch, vertical back into the final texture. Never sample the active target.
+		RenderState->SetTexture(0, NULL);
+		Device->SetRenderTarget(0, i ? TargetShadowMap : TheTextureManager->ShadowMapSurface[ShadowMapType]);
+		RenderState->SetTexture(0, i ? SourceShadowMap : BlurredShadowTexture);
 		// set blur direction shader constants
 		ShadowMapBlurPixel->SetShaderConstantF(1, &Blur[i], 1);
 
@@ -1351,8 +1399,7 @@ void ShadowManager::BlurShadowMap(ShadowMapTypeEnum ShadowMapType) {
 		Device->DrawPrimitive(D3DPT_TRIANGLESTRIP, 0, 2);
 		Device->EndScene();
 
-		// move texture to render device for next pass
-		RenderState->SetTexture(0, BlurredShadowTexture);
+		RenderState->SetTexture(0, NULL);
 	}
     RenderState->SetRenderState(D3DRS_ZENABLE, D3DZB_TRUE, RenderStateArgs);
     RenderState->SetRenderState(D3DRS_ZWRITEENABLE, D3DZB_TRUE, RenderStateArgs);

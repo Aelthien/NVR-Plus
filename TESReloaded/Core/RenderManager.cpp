@@ -1,5 +1,6 @@
 #include "RenderManager.h"
 D3DXVECTOR4 RenderManager::ClassicFocus(0, 0, 0, 0);
+D3DXVECTOR4 RenderManager::ClassicDepth(1, 0, 0, 0);
 DWORD RenderManager::ClassicUpdated = 0;
 bool RenderManager::InReloadedPass = false;
 
@@ -357,26 +358,43 @@ void RenderManager::ResolveDepthBuffer() {
 		if (pCurrVX) pCurrVX->Release();
 	}
 	else {
-		if (!TheTextureManager->DepthSurface) {
-			device->GetDepthStencilSurface(&TheTextureManager->DepthSurface);
-            D3DSURFACE_DESC desc;
-            TheTextureManager->DepthSurface->GetDesc(&desc);
-			if (desc.Format == (D3DFORMAT)MAKEFOURCC('I', 'N', 'T', 'Z')) {
-				void* Container = NULL;
-				TheTextureManager->DepthSurface->GetContainer(IID_IDirect3DTexture9, &Container);
-				TheTextureManager->DepthTextureINTZ = (IDirect3DTexture9*)Container;
-				NvAPI_D3D9_RegisterResource(TheTextureManager->DepthTextureINTZ);
-			}
-			else {
-                NvAPI_D3D9_RegisterResource(TheTextureManager->DepthSurface);
-            }
-            
-			NvAPI_D3D9_RegisterResource(TheTextureManager->DepthTexture);
+		// The first resolve can be a menu or reflection. Track the actual world surface.
+		auto* tm = TheTextureManager;
+		IDirect3DSurface9* active = nullptr;
+		if (!tm->DepthTexture || FAILED(device->GetDepthStencilSurface(&active)) || !active) return;
+		D3DSURFACE_DESC desc = {}, dest = {};
+		active->GetDesc(&desc);
+		tm->DepthTexture->GetLevelDesc(0, &dest);
+		if (desc.Width != dest.Width || desc.Height != dest.Height) {
+			active->Release();
+			return;
 		}
-		if (TheTextureManager->DepthTextureINTZ)
-            NvAPI_D3D9_StretchRectEx(device, TheTextureManager->DepthTextureINTZ, NULL, TheTextureManager->DepthTexture, NULL, D3DTEXF_NONE);
-        else 
-            NvAPI_D3D9_StretchRectEx(device, TheTextureManager->DepthSurface, NULL, TheTextureManager->DepthTexture, NULL, D3DTEXF_NONE);
+		auto source = [tm]() -> IDirect3DResource9* {
+			if (tm->DepthTextureINTZ) return tm->DepthTextureINTZ;
+			return tm->DepthSurface;
+		};
+		if (active != tm->DepthSurface) {
+			if (tm->DepthSurface) {
+				NvAPI_D3D9_UnregisterResource(source());
+				if (tm->DepthTextureINTZ) tm->DepthTextureINTZ->Release();
+				tm->DepthTextureINTZ = nullptr;
+				tm->DepthSurface->Release();
+			} else {
+				auto result = NvAPI_D3D9_RegisterResource(tm->DepthTexture);
+				Logger::Log("Depth destination %ux%u, NVAPI registration %d", dest.Width, dest.Height, (int)result);
+			}
+			tm->DepthSurface = active;
+			if (desc.Format == (D3DFORMAT)MAKEFOURCC('I','N','T','Z'))
+				active->GetContainer(IID_IDirect3DTexture9, (void**)&tm->DepthTextureINTZ);
+			auto registration = NvAPI_D3D9_RegisterResource(source());
+			static unsigned changes = 0;
+			if (changes++ < 4) Logger::Log("Depth source format %08x MSAA %u, NVAPI registration %d",
+				desc.Format, desc.MultiSampleType, (int)registration);
+		} else active->Release();
+
+		auto result = NvAPI_D3D9_StretchRectEx(device, source(), NULL, tm->DepthTexture, NULL, D3DTEXF_NONE);
+		static unsigned frames = 0;
+		if (ProjectionData.x && frames++ == 60) Logger::Log("Classic world depth copy NVAPI status %d", (int)result);
 	}
 
 }

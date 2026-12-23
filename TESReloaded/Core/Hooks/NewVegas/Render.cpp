@@ -14,8 +14,38 @@ void __fastcall RenderHook(Main* This, UInt32 edx, BSRenderedTexture* RenderedTe
 }
 
 void (__thiscall* SetShaders)(BSShader*, UInt32) = (void (__thiscall*)(BSShader*, UInt32))Hooks::SetShaders;
+// Capture the engine's world projection before image-space passes replace it.
+static bool captureWorldDepth = false;
+static void CaptureClassicDepth() {
+    auto* renderer = TheRenderManager;
+    const auto& p = renderer->projMatrix;
+    const auto& camera = renderer->ProjectionData;
+    if (p._44 != 1 || p._34 != 0 || p._33 == 0 ||
+        fabsf(p._11 * camera.y - 1) > 0.001f || fabsf(p._22 * camera.z - 1) > 0.001f) return;
+    D3DVIEWPORT9 vp;
+    if (FAILED(renderer->device->GetViewport(&vp)) || vp.MaxZ <= vp.MinZ ||
+        vp.Width != renderer->width || vp.Height != renderer->height) return;
+    // Device depth = MinZ + (MaxZ-MinZ) * (viewZ * P33 + P43).
+    float slope = (vp.MaxZ - vp.MinZ) * p._33;
+    float bias = vp.MinZ + (vp.MaxZ - vp.MinZ) * p._43;
+    float nearZ = renderer->CameraData.x;
+    float scale = 1.f / (slope * (renderer->CameraData.y - nearZ));
+    float focus = slope * camera.w + bias;
+    if (!(focus > 0 && focus < 1 && fabsf(scale) > 0 && fabsf(scale) < 100)) return;
+    // A shader-side reversal can leave the renderer's cached matrix forward.
+    if (RenderManager::ClassicDepth.x < 0 && slope > 0) {
+        slope = -slope;
+        bias = vp.MinZ + vp.MaxZ - bias;
+        scale = -scale;
+        focus = slope * camera.w + bias;
+    }
+    RenderManager::ClassicDepth = D3DXVECTOR4(scale, -(bias + nearZ * slope) * scale, focus, 1);
+    captureWorldDepth = false;
+}
+
 void __fastcall SetShadersHook(BSShader* This, UInt32 edx, UInt32 PassIndex) {
 	
+	if (captureWorldDepth) CaptureClassicDepth();
 	NiD3DPass* Pass = *(NiD3DPass**)0x0126F74C;
 	if (Pass) {
 		NiD3DVertexShaderEx* Vertex = NiD3DVertexShaderEx::Find(Pass->VertexShader);
@@ -51,7 +81,17 @@ HRESULT __fastcall SetSamplerStateHook(NiDX9RenderState* This, UInt32 edx, UInt3
 
 void (__thiscall* RenderWorldSceneGraph)(Main*, Sun*, UInt8, UInt8, UInt8) = (void (__thiscall*)(Main*, Sun*, UInt8, UInt8, UInt8))Hooks::RenderWorldSceneGraph;
 void __fastcall RenderWorldSceneGraphHook(Main* This, UInt32 edx, Sun* SkySun, UInt8 IsFirstPerson, UInt8 WireFrame, UInt8 Arg4) {
-	(*RenderWorldSceneGraph)(This, SkySun, IsFirstPerson, WireFrame, Arg4);
+	captureWorldDepth = TheRenderManager->ProjectionData.x && RenderManager::ClassicUpdated;
+    // LOD Flicker Fix reverses world depth. Keep this fallback when no matching draw is observed.
+    static const bool reversed = GetModuleHandleA("LODFlickerFix.dll") != nullptr;
+    RenderManager::ClassicDepth = D3DXVECTOR4(1, 0, 0, 0);
+    if (captureWorldDepth && reversed) {
+        const auto& camera = TheRenderManager->CameraData;
+        float focus = (TheRenderManager->ProjectionData.w - camera.x) / (camera.y - camera.x);
+        RenderManager::ClassicDepth = D3DXVECTOR4(-1, 1, 1 - focus, 2);
+    }
+    (*RenderWorldSceneGraph)(This, SkySun, IsFirstPerson, WireFrame, Arg4);
+    captureWorldDepth = false;
 	if (!IsFirstPerson) TheRenderManager->ResolveDepthBuffer();
 }
 

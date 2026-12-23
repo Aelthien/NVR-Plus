@@ -19,7 +19,7 @@ float4 TESR_ShadowRadius; // radius of the 4 cascades
 float4 TESR_FogDistance; // x: fog start, y: fog end, z: weather percentage, w: sun glare
 
 sampler2D TESR_RenderedBuffer : register(s0) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
-sampler2D TESR_DepthBuffer : register(s1) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
+sampler2D TESR_DepthBuffer : register(s1) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = POINT; MINFILTER = POINT; MIPFILTER = NONE; };
 sampler2D TESR_ShadowMapBufferNear : register(s2) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = ANISOTROPIC; MIPFILTER = LINEAR; };
 sampler2D TESR_ShadowMapBufferMiddle : register(s3) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = ANISOTROPIC; MIPFILTER = LINEAR; };
 sampler2D TESR_ShadowMapBufferFar : register(s4) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = ANISOTROPIC; MIPFILTER = LINEAR; };
@@ -27,6 +27,8 @@ sampler2D TESR_ShadowMapBufferLod : register(s5) = sampler_state { ADDRESSU = CL
 sampler2D TESR_SourceBuffer : register(s6) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
 
 float4 TESR_FocusOffset;
+float4 TESR_ShadowDirection;
+float4 TESR_ClassicDepth; // device depth to canonical camera clip depth
 #define TESR_WORLD_RAYS
 #include "../Includes/Depth.hlsl"
 static const float DARKNESS = TESR_ShadowData.y;
@@ -67,7 +69,9 @@ float4 ChebyshevUpperBound(float2 moments, float distance)
 
 	// Compute variance.    
 	float Variance = moments.y - moments.x * moments.x;
-	Variance = max(Variance, MIN_VARIANCE);
+	// The original variance floor softens a 26214-unit light range over ~59 units.
+	// Keep contact shadows visible at Classic scale (~8 units), with a small receiver bias.
+	Variance = max(Variance, TESR_ProjectionData.x ? 1.0e-7 : MIN_VARIANCE);
 
 	// Compute the Chebyshev upper bound.
 	float d = distance - moments.x;
@@ -106,7 +110,7 @@ float GetLightAmountValueVSM(sampler2D shadowBuffer, float4x4 lightTransform, fl
 	float4 LightSpaceCoord = ScreenCoordToTexCoord(mul(coord, lightTransform));
 
 	float2 Moments = tex2D(shadowBuffer, LightSpaceCoord.xy).xy;
-	return ChebyshevUpperBound(Moments, LightSpaceCoord.z);
+	return ChebyshevUpperBound(Moments, LightSpaceCoord.z - (TESR_ProjectionData.x ? 0.00008 : 0.0));
 }
 
 // returns a value from 0 to 1 based on the positions of a value between a min/max 
@@ -115,7 +119,7 @@ float invLerp(float from, float to, float value){
 }
 
 float fogCoeff(float depth){
-	return clamp(invLerp(TESR_FogDistance.x, TESR_FogDistance.y, depth), 0.0, 1.0) / TESR_FogDistance.z;
+	return clamp(invLerp(TESR_FogDistance.x, TESR_FogDistance.y, depth), 0.0, 1.0) / max(TESR_FogDistance.z, 0.001);
 }
 
 float GetLightAmountValue(sampler2D shadowBuffer, float4x4 lightTransform, float4 coord){
@@ -197,22 +201,59 @@ float4 Desaturate(float4 input)
 }
 
 
+float CameraClipDepth(float raw)
+{
+	return TESR_ClassicDepth.w ? raw * TESR_ClassicDepth.x + TESR_ClassicDepth.y : raw;
+}
+
+// Trace toward the light in the orthographic image for small visible casters.
+// All comparisons are in forward camera units, including on reversed-Z devices.
+float VisibleLight(float2 uv, float viewZ)
+{
+	float3 direction = mul(TESR_ShadowDirection.xyz, (float3x3)TESR_ViewTransform);
+	float2 delta = direction.xy * TESR_ProjectionTransform._11_22 * float2(0.5, -0.5);
+	float shade = 0;
+	[loop] for (int i = 1; i <= 48; ++i) {
+		float travel = i * (3.0 + 0.075 * i);
+		float2 sampleUV = uv + travel * delta;
+		if (any(sampleUV < 0) || any(sampleUV > 1)) break;
+		float raw = tex2Dlod(TESR_DepthBuffer, float4(sampleUV, 0, 0)).x;
+		float surface = nearZ + CameraClipDepth(raw) * depthRange;
+		float gap = viewZ + travel * direction.z - surface;
+		float hit = smoothstep(4, 9, gap) * (1 - smoothstep(44, 80, gap));
+		shade = max(shade, hit * (1 - smoothstep(180, 316, travel)));
+		if (shade > 0.99) break;
+	}
+	return 1 - 0.72 * shade;
+}
+
 float4 Shadow(VSOUT IN) : COLOR0
 {
 	// returns a shadow value from darkness setting value (full shadow) 
 	// to 1 (full light) using variance maps algorithm
 
 	float Shadow = 1.0f;
-	float depth = readDepth(IN.UVCoord);
+	float rawDepth = tex2D(TESR_DepthBuffer, IN.UVCoord).x;
+	float mapLight = 1.0;
+	float clipDepth = TESR_ProjectionData.x ? CameraClipDepth(rawDepth) : rawDepth;
+	float depth = TESR_ProjectionData.x ? nearZ + clipDepth * depthRange : readDepth(IN.UVCoord);
+	float viewDepth = depth;
 	float3 camera_vector = toWorld(IN.UVCoord, depth);
 	float4 world_pos = float4(TESR_CameraPosition.xyz + camera_vector, 1.0f);
 
 	// check if surface is above water
-	if (world_pos.z > TESR_WaterSettings.x) {
+	if (world_pos.z > TESR_WaterSettings.x && clipDepth < 1.0 && clipDepth >= 0.0) {
 		float4 pos = mul(world_pos, TESR_WorldViewProjectionTransform);
 
-		if (TESR_ProjectionData.x) depth = length(camera_vector - TESR_FocusOffset.xyz);
-		Shadow = saturate(GetLightAmount(pos, depth));
+		if (TESR_ProjectionData.x) {
+			// Use the original clip coordinates to avoid round-tripping large world positions.
+			pos = float4(IN.UVCoord * float2(2, -2) + float2(-1, 1), clipDepth, 1);
+			depth = length(camera_vector - TESR_FocusOffset.xyz);
+		}
+		mapLight = saturate(GetLightAmount(pos, depth));
+		Shadow = mapLight;
+		if (TESR_ProjectionData.x && TESR_ShadowData.w > 0 && TESR_ShadowDirection.z > 0 && depth < TESR_ShadowRadius.w)
+			Shadow = min(Shadow, VisibleLight(IN.UVCoord, viewDepth));
 
 		// fade shadows to light when sun is low
 		if (TESR_ShadowFade.x > 0.0f) 
@@ -226,7 +267,8 @@ float4 Shadow(VSOUT IN) : COLOR0
 		// brighten shadow value from 0 to darkness from config value
 		Shadow = lerp(darkness, 1.0f, Shadow);
 	}
-	return float4(Shadow, Shadow, Shadow, 1.0f);
+	// Only red is composited. Green and blue expose depth and map coverage for the one-time check.
+	return float4(Shadow, rawDepth, mapLight, tex2D(TESR_ShadowMapBufferNear, IN.UVCoord).x);
 }
 
 float4 alphaBlend(float4 base, float4 blend)
@@ -273,6 +315,13 @@ float4 SimpleCombineShadow (VSOUT IN) : COLOR0
 technique {
 
 	pass {
+		ZEnable = FALSE;
+		ZWriteEnable = FALSE;
+		AlphaTestEnable = FALSE;
+		AlphaBlendEnable = FALSE;
+		CullMode = NONE;
+		ColorWriteEnable = 15;
+		SRGBWriteEnable = FALSE;
 		VertexShader = compile vs_3_0 FrameVS();
 		PixelShader = compile ps_3_0 Shadow();
 	}
